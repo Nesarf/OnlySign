@@ -61,7 +61,7 @@ param(
     [switch]$AllowUntimestamped,
     [string]$Note = '',
     [string]$SigningDir = '',
-    [string]$Subject = 'O=S.M.Y.T., CN=S.M.Y.T. Code Signing',
+    [string]$Subject = 'O=S.M.Y.T., CN=S.M.Y.T. External Communications Sub-Committee',
     [int]$Years = 5,
     # Timestamp authorities, RFC3161, free and public, tried in order. One URL is a single point
     # of failure for a step that is treated as fatal, and this machine reaches only some of them.
