@@ -602,6 +602,8 @@ Built and checked at every level:
 | what | how it is checked |
 |---|---|
 | the engine | `python -m onlysign.selftest` -- 59 checks, in a scratch directory |
+| the C kernel | `cd c && make check` -- the same 23 behaviour vectors, asked of both implementations |
+| the entry stubs | `cd c && make pier` -- three stubs assembled, two linked and run, all three judged on shape |
 | the window | `python tools/gui_smoke.py` -- 15 checks that open it and press its buttons |
 | both PowerShell editions | the same 59 checks under Windows PowerShell and under PowerShell 7 |
 | the executable | about 13 MB, one file: lists certificates, answers `scan --help`, opens its window |

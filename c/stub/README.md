@@ -50,6 +50,32 @@ Two levels, and the second one is honest about its limit:
 A stub that is linked and disassembled but never executed has been checked for shape rather than for
 behaviour. This file says so, so that a green run does not imply more than it did.
 
+## What is here now
+
+```
+pier.h              the argument block and the one exported name, shared by the stubs and the driver
+win64-call.asm      x86-64 Windows: three fields into rcx/rdx/r8, then a call
+win64-tail.asm      the same three through r11/r10/r9, leaving through a jump
+win32-cdecl.asm     i386: the same three onto the stack, and the caller pops
+pier-check.c        asks the C layer directly and through the stub, and compares the two digests
+```
+
+`python tools/pier-check.py` asks the four questions this file lists: sixty lines, no string
+constant, only instructions that move a value or transfer control, and one outside symbol per
+target. `cd c && make pier` links two of the three and runs them over six inputs each.
+
+**The first thing the second stub did was fail.** `win64-tail.asm` leaves through a jump rather than
+a call, which is legal only because there is nothing left to do -- and it returned 32, six times,
+turning six passing cases into six failures. The C entry it jumped into was declared `void`, so
+there was no result for the stub to carry back and the register it carried held whatever happened to
+be there. Declaring `os_sha256_of` as returning 0 is what makes a tail jump a correct way to move
+the result back instead of a way to move garbage.
+
+Two of the three are executed and one is not. This machine has nasm and objdump and no multilib
+compiler, so `win32-cdecl.asm` is assembled and disassembled and judged on shape, while the two
+Win64 stubs are linked and run. That is the split this file already predicted, and the sentence
+below about green runs still applies to the third.
+
 ## Naming
 
 The word is `pier` rather than `port`: a pier is where a crossing changes its means of travel and

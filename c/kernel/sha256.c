@@ -10,6 +10,8 @@
  * written for. The 64-bit message length is carried as two 32-bit halves for the same reason.
  */
 
+#include <string.h>
+
 #include "kernel.h"
 
 #define OS_SHA_BLOCK 64
@@ -201,4 +203,43 @@ void os_sha256_hex(os_stream *s, unsigned long offset, unsigned long length, cha
     }
     os_sha_final(&ctx, digest);
     os_sha_hex(digest, out);
+}
+
+/* A stream over bytes already in memory. It is not part of the interface: it exists so that the
+ * in-memory entry can reuse the same loop the stream entry uses, rather than growing a second one
+ * that would have to be kept in step with it. Two digest loops that agree today are two digest
+ * loops that someone will fix on one side later. */
+
+typedef struct {
+    const unsigned char *data;
+    unsigned long length;
+} memory_ctx;
+
+static long memory_read(void *ctx, unsigned long offset, unsigned char *buf, unsigned long want)
+{
+    memory_ctx *m = (memory_ctx *)ctx;
+    unsigned long left;
+    unsigned long take;
+
+    if (offset >= m->length) {
+        return 0;
+    }
+    left = m->length - offset;
+    take = (want < left) ? want : left;
+    memcpy(buf, m->data + offset, (size_t)take);
+    return (long)take;
+}
+
+int os_sha256_of(const unsigned char *data, unsigned long length, char out[OS_DIGEST_HEX])
+{
+    memory_ctx ctx;
+    os_stream stream;
+
+    ctx.data = data;
+    ctx.length = length;
+    stream.read = memory_read;
+    stream.ctx = &ctx;
+    stream.length = length;
+    os_sha256_hex(&stream, 0, length, out);
+    return 0;
 }

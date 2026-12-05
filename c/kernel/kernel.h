@@ -72,6 +72,19 @@ void os_sha_hex(const unsigned char digest[32], char out[OS_DIGEST_HEX]);
 /* The digest of a range of a stream, written as lowercase hex with a terminator. */
 void os_sha256_hex(os_stream *s, unsigned long offset, unsigned long length, char out[OS_DIGEST_HEX]);
 
+/* The digest of one run of bytes already in memory.
+ *
+ * This is the entry an assembly stub calls, and it exists for that reason: a stub's whole job is to
+ * put three values where the C calling convention expects them, and a signature that also needed a
+ * callback table would be a signature the stub has to understand. Three pointers and a length is
+ * the smallest thing that can cross that boundary.
+ *
+ * It returns 0, always, and the return value is not decoration. A stub's third job is to carry the
+ * result back, and a function declared void gives it nothing to carry: a stub that tail-jumps into
+ * one returns whatever happened to be in the result register. Measured, on the first attempt at
+ * c/stub/win64-tail.asm, which came back with 32 and turned six passing cases into six failures. */
+int os_sha256_of(const unsigned char *data, unsigned long length, char out[OS_DIGEST_HEX]);
+
 /* --- pe -------------------------------------------------------------------------------------- */
 
 /* Where an embedded Authenticode signature lives: an offset into the file and a length, both as the

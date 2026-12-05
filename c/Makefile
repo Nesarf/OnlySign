@@ -2,6 +2,7 @@
 #
 #   make            build ../build/onlysign-c
 #   make check      ask the behaviour vectors about it
+#   make pier       assemble the entry stubs, link two of them, and ask tools/pier-check.py
 #   make size       print the size, against the 100 KB the layer is held to
 #
 # `-std=c89 -pedantic` is not decoration. The layer exists for compilers from the 1990s, and a file
@@ -12,6 +13,15 @@
 # `cd c && make` is the expected invocation, because the output path is relative to this directory.
 
 CC      ?= cc
+
+# gmake predefines CC as `cc`, so `?=` never fires and a machine with only gcc -- this one -- fails
+# at the first rule with a message about a program nothing installed. An unset CC therefore becomes
+# gcc, which is what a compiler named `cc` would have been on most machines anyway. Override on the
+# command line for anything else: `make CC=clang`.
+ifeq ($(origin CC),default)
+CC = gcc
+endif
+
 CFLAGS  ?= -std=c89 -pedantic -Wall -Wextra -Werror -O2
 OUT     ?= ../build/onlysign-c
 
@@ -24,10 +34,20 @@ $(OUT): $(SOURCES) $(HEADERS)
 check: $(OUT)
 	python ../tests/run-vectors.py --kernel $(OUT)
 
+pier:
+	nasm -f win64 stub/win64-call.asm -o ../build/win64-call.obj
+	nasm -f win64 stub/win64-tail.asm -o ../build/win64-tail.obj
+	nasm -f win32 stub/win32-cdecl.asm -o ../build/win32-cdecl.obj
+	$(CC) $(CFLAGS) -I . -o ../build/pier-call stub/pier-check.c kernel/sha256.c kernel/stream.c ../build/win64-call.obj
+	$(CC) $(CFLAGS) -I . -o ../build/pier-tail stub/pier-check.c kernel/sha256.c kernel/stream.c ../build/win64-tail.obj
+	../build/pier-call
+	../build/pier-tail
+	python ../tools/pier-check.py
+
 size: $(OUT)
 	@ls -l $(OUT)
 
 clean:
 	rm -f $(OUT)
 
-.PHONY: check size clean
+.PHONY: check pier size clean
