@@ -38,7 +38,7 @@ From a checkout, without building anything:
 ```powershell
 python -m onlysign.gui                          # the window
 python OnlySign.py                              # the same window, through the packaged entry point
-python -m onlysign.selftest                    # run the engine against itself: 59 checks
+python -m onlysign.selftest                    # run the engine against itself: 60 checks
 python -m onlysign.selftest --keep             # leave the scratch directory behind to look at
 python tools/gui_smoke.py                       # drive the window the way a person would: 15 checks
 
@@ -413,7 +413,7 @@ onlysign/engine/bootmark.py  a mark in 512 bytes, for the machines that cannot v
 onlysign/mark.py             the mark line, and the carriers the verb puts it in
 onlysign/gui.py              the window; layout and a worker thread, nothing else
 onlysign/cli.py              the engine with a keyboard instead of a window
-onlysign/selftest.py         59 checks of the engine, in a scratch directory
+onlysign/selftest.py         60 checks of the engine, in a scratch directory
 tools/build.py               building the one-file executable
 tools/build-msi.py           building the installer, out of the executables that build made
 installer/onlysign.wxs       the installer's authoring; the publisher in it is a token
@@ -601,21 +601,21 @@ Built and checked at every level:
 
 | what | how it is checked |
 |---|---|
-| the engine | `python -m onlysign.selftest` -- 59 checks, in a scratch directory |
+| the engine | `python -m onlysign.selftest` -- 60 checks, in a scratch directory |
 | the C kernel | `cd c && make check` -- the same 23 behaviour vectors, asked of both implementations |
 | the entry stubs | `cd c && make pier` -- three stubs assembled, two linked and run, all three judged on shape |
 | the window | `python tools/gui_smoke.py` -- 15 checks that open it and press its buttons |
-| both PowerShell editions | the same 59 checks under Windows PowerShell and under PowerShell 7 |
+| both PowerShell editions | the same 60 checks under Windows PowerShell and under PowerShell 7 |
 | the executable | about 13 MB, one file: lists certificates, answers `scan --help`, opens its window |
 | reading a container | `python tools/cfb-probe.py <dir>` -- every compound file in it, against its own header |
 
-Nine of the 59 can report a fourth outcome, **not tested**, because a thing they need is not here:
+Ten of the 60 can report a fourth outcome, **not tested**, because a thing they need is not here:
 four need a timestamp authority, the only part of this toolchain that is not on this machine; one
 needs `unicorn` to execute the boot sector's machine code; one needs `pycdlib` to build a real ISO;
 the version check needs `IDENTITY.local.json`, which is gitignored and absent from a published
 checkout; the template check needs `smyt/`, which a checkout of `onlysign/` alone does not carry;
 and the backend check ends by signing with a throwaway certificate, which takes a PowerShell able to
-make one. A run that reached everything says `59 check(s) passed, 0 failed`; a run that could not
+make one. A run that reached everything says `60 check(s) passed, 0 failed`; a run that could not
 says so in those words and names what it was missing. This
 exists because of what the alternative cost: the first version asserted that the *first* authority
 answered, so one flaky answer from `timestamp.digicert.com` was reported as `signing did not

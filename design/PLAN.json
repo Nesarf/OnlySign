@@ -23,10 +23,10 @@
     }
   },
   "status": {
-    "summary": "规划于 2026-12-05 重新确立，范围按设备扩到「打印机、编程设备、上世纪的可读写设备」，并因此把 C 列为一层：无依赖内核，为编不出别的东西的平台准备。v1.0.4 已发布。引擎自测 59 项，窗口自测 15 项。行为基准已立：tests/ 有 23 条 case，两种实现都全过，C 侧不是报未测而是真答了。签名身份与它的模板已收口成自测里的一问。覆盖式签名已完并在真包上验过，MSI 不再签一次失败就锁死。字节区间已落成 slot.py：签名现在被描述成一组 (offset, length)，格式只负责算出这组区间。模板同步的三半——签名身份、摘要算法、同名动作——都落成了自测。可换的签名后端已落成 backend.py：三个动词各是一格声明，上层不再问是谁在签，缺的那一格是一句话而不是签完之后的一次异常。C 内核已落成 c/：1178 行 C89，31744 字节，六组动词，与 Python 引擎在全部 23 条行为向量上一致。驿桩已落成 c/stub/：三份汇编、一份协议、一个机械检查器，两个 Win64 桩各跑六个输入输出逐字节相同。仍 open 的是意图：分离签名（模板取自 smyt/）、能离开 Windows 的验证器。",
+    "summary": "规划于 2026-12-05 重新确立，范围按设备扩到「打印机、编程设备、上世纪的可读写设备」，并因此把 C 列为一层：无依赖内核，为编不出别的东西的平台准备。v1.0.4 已发布。引擎自测 60 项，窗口自测 15 项。行为基准已立：tests/ 有 23 条 case，两种实现都全过，C 侧不是报未测而是真答了。签名身份与它的模板已收口成自测里的一问。覆盖式签名已完并在真包上验过，MSI 不再签一次失败就锁死。字节区间已落成 slot.py：签名现在被描述成一组 (offset, length)，格式只负责算出这组区间。模板同步的三半——签名身份、摘要算法、同名动作——都落成了自测。可换的签名后端已落成 backend.py：三个动词各是一格声明，上层不再问是谁在签，缺的那一格是一句话而不是签完之后的一次异常。C 内核已落成 c/：1178 行 C89，31744 字节，六组动词，与 Python 引擎在全部 23 条行为向量上一致。驿桩已落成 c/stub/：三份汇编、一份协议、一个机械检查器，两个 Win64 桩各跑六个输入输出逐字节相同。验证器已落成 der.py 与 portable.py：三个真实的嵌入签名全部验过，全程不碰信任库，而报告在通过时仍然明写它没有把签名里的摘要与任何文件比过。仍 open 的是意图：分离签名（模板取自 smyt/）、把签名里的摘要与文件的字节对上、以及三条关于验证本身的缺口。",
     "asOf": "2026-12-06",
     "metrics": {
-      "goalsDone": 16,
+      "goalsDone": 17,
       "goalsOpen": 6
     }
   },
@@ -144,13 +144,13 @@
     },
     {
       "id": "selftest",
-      "title": "引擎自测：59 项，其中若干项按依赖缺席如实报未测",
+      "title": "引擎自测：60 项，其中十项按依赖缺席如实报未测",
       "scope": "verification",
       "status": "done",
       "parent": "engine",
       "after": [],
       "source": "onlysign/selftest.py",
-      "notes": "能报「未测」的共九处来源：四项要靠时间戳权威应答，一项要 unicorn 执行引导扇区机器码，一项要 pycdlib 造出真 ISO，一项要那个被忽略的身份文件，一项要 smyt/ 工具链在检出里，一项要一个能造出丢弃证书的 PowerShell。未测不计入失败，因为一个会因为公共时间戳服务器忙而变红的 job，是教人忽略它的 job。",
+      "notes": "能报「未测」的共十处来源：四项要靠时间戳权威应答，一项要 unicorn 执行引导扇区机器码，一项要 pycdlib 造出真 ISO，一项要那个被忽略的身份文件，一项要 smyt/ 工具链在检出里，一项要一个能造出丢弃证书的 PowerShell，一项要那份真实签名块的 fixture 在检出里。未测不计入失败，因为一个会因为公共时间戳服务器忙而变红的 job，是教人忽略它的 job。那个 fixture 是唯一一份不能由 make-fixtures.py 重造的理由要说清：造一份真签名要证书与签名者，而它本身是产物，所以它作为字节提交。",
       "touches": [
         "onlysign/selftest.py"
       ],
@@ -383,16 +383,38 @@
       "id": "portable-verify",
       "title": "验证器：能离开 Windows 的那一半",
       "scope": "capability",
-      "status": "open",
+      "status": "done",
       "parent": "engine",
       "after": [
         "engine"
       ],
-      "source": "onlysign/engine/trust.py",
-      "notes": "签与验是两件事，而今天的验证器是 Windows 的形状：Get-AuthenticodeSignature 会去问系统的信任库，于是「这个签名有效」实际回答的是「这台机器信任它」。没有 Windows 的机器验不了，而这一条要回答的是另一个问题——这段签名在数学上是否由那把证书签出、内容是否与那段字节一致。信任链的裁决可以留在调用方，那也是唯一能留在调用方的东西。边界要说清：能算 RSA 的机器才行，几百 KB 内存的老设备跑一次要几十秒到几分钟，所以它服务的是另一台现代机器，不是打印机。",
+      "source": "onlysign/engine/portable.py",
+      "notes": "签与验是两件事，而今天的验证器是 Windows 的形状：Get-AuthenticodeSignature 会去问系统的信任库，于是「这个签名有效」实际回答的是「这台机器信任它」。没有 Windows 的机器验不了，而这一条要回答的是另一个问题——这段签名在数学上是否由那把证书签出、内容是否与那段字节一致。信任链的裁决可以留在调用方，那也是唯一能留在调用方的东西。边界要说清：能算 RSA 的机器才行，几百 KB 内存的老设备跑一次要几十秒到几分钟，所以它服务的是另一台现代机器，不是打印机。2026-12-06 落地为两个文件：der.py 是最小的 ASN.1 读取器（拒绝不定长、拒绝构造字符串、拒绝任何它没预期的结构），portable.py 是 PKCS#7 与 RSA PKCS#1 v1.5。没有引入任何依赖——大整数模幂 Python 自带，DigestInfo 的前缀是常量而不是编出来的。判据的第一句成立：三个真实的嵌入签名全部通过，签的是 S.M.Y.T.、Adobe 与 Eclipse.org，摘要算法分别是 sha256 与 sha1，把整个 PKCS#1 块恢复出来与 DigestInfo 逐字节比较（而不是在块里搜摘要——那是「找到像签名的字节」与「验证一个签名」的差别）。检测能力也验了：改被签内容的一个字节会被 messageDigest 抓住，改签名块的一个字节会被 RSA 抓住。三处实测都是「照直觉写会错」的地方：一，证书表的 dwLength 把八字节对齐的补零也算进去了，三个样本分别多出三、四、七个零，所以结构的终点由 DER 自己的长度决定，剩下的必须是零；二，SignedData 里有两个 SET，第一个是 digestAlgorithms，取第一个会得到一个签名者是 AlgorithmIdentifier 的结构，而错误在三个字段之后才显形；三，messageDigest 覆盖的是内容的值的字节，不是承载它的 SEQUENCE 的完整 DER——完整 DER 的摘要与签名里的值一个都对不上。报告要说清自己答了哪一问：ok 为真时仍然明写「它覆盖的内容还没有与任何文件比对过」，那一条由 authenticode-binding 补上。",
       "touches": [
+        "onlysign/engine/der.py",
+        "onlysign/engine/portable.py",
         "onlysign/engine/pe.py",
-        "onlysign/engine/trust.py"
+        "onlysign/engine/trust.py",
+        "onlysign/selftest.py",
+        "tests/fixtures/authenticode-signed.p7b"
+      ],
+      "verifiedBy": [
+        "onlysign/selftest.py"
+      ]
+    },
+    {
+      "id": "authenticode-binding",
+      "title": "把签名里那个摘要与文件的字节对上",
+      "scope": "capability",
+      "status": "open",
+      "parent": "portable-verify",
+      "after": [
+        "portable-verify"
+      ],
+      "source": null,
+      "notes": "portable-verify 证明了一件事：这个签名块是那把证书对这段内容签的。它没有证明另一件：这段内容描述的是这个文件。Authenticode 的两层在标准里就是分开的——签名覆盖的是 SpcIndirectDataContent，那个结构里装着文件的摘要与 PE 的映像信息，而不是文件本身。所以第二层要做的是一件算术事：把签名里那个摘要取出来，与文件的 Authenticode 哈希比。Authenticode 哈希不是文件的哈希，规则要从规范里抄对：跳过 checksum 字段、跳过证书表目录项、跳过证书表本身，其余按字节算。跳过的地方在文件里是三段而不是两段，这个细节正是这一条存在的理由——写错了它，摘要永远对不上，而人会去怀疑签名。判据：同一个文件用 signtool 与这一层算出同一个 Authenticode 摘要；改文件正文一个字节，这一层报摘要不符；证书表里的签名块不受影响。做完之后 verify 才有资格说「这个文件是那把证书签的」，那是一个可以被别人独立复核的句子。",
+      "touches": [
+        "onlysign/engine/portable.py"
       ],
       "verifiedBy": []
     },

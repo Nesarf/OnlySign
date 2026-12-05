@@ -35,8 +35,8 @@ from onlysign import i18n  # noqa: E402
 from onlysign import mark  # noqa: E402
 from onlysign import notice as notice_module  # noqa: E402
 from onlysign.engine import (  # noqa: E402
-    audit, backend as backends, bootmark, certs, container, discover, gate, ledger, pe, ps, signer,
-    trust, workflow,
+    audit, backend as backends, bootmark, certs, container, der, discover, gate, ledger, pe,
+    portable, ps, signer, trust, workflow,
 )
 
 PASSED = 0
@@ -1546,6 +1546,62 @@ def main() -> int:
 
     check("a backend says what it cannot do, and the gap is a sentence",
           a_backend_says_what_it_cannot_do)
+
+    def a_signature_holds_without_asking_any_windows():
+        # The verifier this engine has had until now answers "does this machine trust it", and only
+        # a trust store on this machine can answer that. This is the other question, and it needs no
+        # trust store at all: was this block produced by the key its own certificate names, over the
+        # content the block carries.
+        #
+        # The fixture is a real signature block, taken from a shipped build of this repository. It
+        # cannot be regenerated the way the other fixtures are -- producing one takes a certificate
+        # and a signer -- so it is committed as bytes and this says so.
+        fixture = ROOT / "tests" / "fixtures" / "authenticode-signed.p7b"
+        if not fixture.is_file():
+            raise NotTested("no signed-block fixture is in this checkout")
+        blob = fixture.read_bytes()
+
+        report = portable.verify(blob)
+        truthy(report.parsed, f"a real signature block did not parse: {report.problems}")
+        truthy(report.ok, f"a real signature did not hold: {report.describe()}")
+        truthy("S.M.Y.T." in report.signer.subject,
+               f"the signer it reports is {report.signer.subject!r}")
+        same(report.signer.digest_algorithm, "sha256", "the digest the signature names")
+        truthy(report.signer.key_bits >= 2048,
+               f"a code-signing key of {report.signer.key_bits} bits is smaller than any real one")
+        # The report has to say which question it answered. A verifier that prints "valid" without
+        # saying "and I did not compare it with any file" is the failure this check exists for.
+        falsy(report.content_identified,
+              "the report claims to have identified a file, which it cannot do on its own")
+        truthy("has not been compared" in report.describe(),
+               f"the report does not say what it left undone: {report.describe()!r}")
+
+        data = portable._skip_win_certificate(blob)
+        info, _end = der.parse(data, 0)
+        signed_data = info.children[1].children[0]
+        content = signed_data.at(2).at(1).at(0)
+        base = len(blob) - len(data)
+
+        # One byte in the middle of the signed content: the digest inside the authenticated
+        # attributes stops matching, and that has to be caught rather than reported as a signature.
+        at = data.index(content.value) + len(content.value) // 2
+        altered_content = bytearray(blob)
+        altered_content[base + at] ^= 0xFF
+        caught = portable.verify(bytes(altered_content))
+        falsy(caught.ok, "a signature over altered content was reported as holding")
+        truthy(caught.problems, "it was refused without saying why")
+
+        # One byte inside the encrypted digest itself: the RSA check is what has to catch this one.
+        signature = signed_data.children[-1].children[0].at(5)
+        at = data.index(signature.raw) + len(signature.raw) // 2
+        altered_signature = bytearray(blob)
+        altered_signature[base + at] ^= 0xFF
+        refused = portable.verify(bytes(altered_signature))
+        falsy(refused.ok, "an altered signature was reported as holding")
+        truthy(refused.problems, "it was refused without saying why")
+
+    check("a signature holds without asking any Windows",
+          a_signature_holds_without_asking_any_windows)
 
     def the_readme_describes_this_repository_truthfully():
         # A page that describes the code is part of the code's surface, and every claim on it has gone
