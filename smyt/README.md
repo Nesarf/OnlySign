@@ -86,7 +86,7 @@ signing/
 The certificate:
 
 ```
-subject   : O=S.M.Y.T., CN=S.M.Y.T. Code Signing
+subject   : O=S.M.Y.T., CN=S.M.Y.T. External Communications Sub-Committee
 key       : RSA 3072, SHA-256
 valid for : 5 years
 EKU       : Code Signing

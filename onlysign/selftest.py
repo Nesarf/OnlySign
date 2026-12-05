@@ -1301,6 +1301,38 @@ def main() -> int:
 
     check("the version is written down in one place", the_version_is_written_down_once)
 
+    def the_signing_template_is_written_in_one_place():
+        # Two toolchains meet in this repository, and one signing identity is carried by both: the
+        # template is the default subject in smyt/smyt-sign.ps1, and smyt/README.md quotes it so that
+        # a reader knows what a signature will say before making one. They had already drifted -- the
+        # page still named a subject the machine does not hold ('... Code Signing') while the script
+        # had moved on to the one it does, and nothing asked, because a paragraph is not a check.
+        #
+        # What this can establish and what it cannot, stated rather than implied: the agreement
+        # between the two files is mechanical and asked here. Whether the certificate in the store
+        # really carries that subject is a fact about one machine, so it stays out of a check that has
+        # to pass on a checkout with no certificate at all. A checker that required the store would be
+        # reporting the machine's state as if it were the repository's.
+        import re
+
+        script_path = ROOT / "smyt" / "smyt-sign.ps1"
+        page_path = ROOT / "smyt" / "README.md"
+        if not script_path.is_file() or not page_path.is_file():
+            raise NotTested(
+                "the smyt toolchain is not in this checkout, so there is no second copy of the "
+                "template to disagree with")
+        declared = re.search(r"\[string\]\$Subject\s*=\s*'([^']*)'",
+                             script_path.read_text(encoding="utf-8"))
+        truthy(declared, "smyt-sign.ps1 declares no default subject")
+        quoted = re.search(r"^subject\s*:\s*(.+?)\s*$",
+                           page_path.read_text(encoding="utf-8"), re.MULTILINE)
+        truthy(quoted, "smyt/README.md names no subject, so a reader cannot know what a signature says")
+        same(quoted.group(1), declared.group(1),
+             "the subject the page quotes against the one the script signs with")
+
+    check("the signing template is written in one place",
+          the_signing_template_is_written_in_one_place)
+
     def the_readme_describes_this_repository_truthfully():
         # A page that describes the code is part of the code's surface, and every claim on it has gone
         # stale at least once: the count said 52 while 53 ran, and a topic on the repository page named a
