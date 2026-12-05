@@ -15,15 +15,16 @@
       "tools/": "构建、安装包、美术预处理、窗口冒烟、版本一致性；每一个都能单独跑",
       "mark/": "全部随可执行文件打包的美术，构建会把这个目录里每个文件都带进包",
       "docs/": "只给仓库页面看的图，刻意不进 mark/，否则每个构建都驮着它",
-      "installer/": "WiX 源与它的扩展；扩展是下载物，被忽略"
+      "installer/": "WiX 源与它的扩展；扩展是下载物，被忽略",
+      "smyt/": "本工程的另一半：分离签名与发布流水。它既是模板，也是「改框架时要检查有没有分叉」的那一端"
     }
   },
   "status": {
-    "summary": "v1.0.3 已发布（三个资产、签名加时间戳、下载回验）。引擎自测 54 项（52 通过、2 项因可选依赖缺席报未测），窗口自测 15 项，CI 在两个 PowerShell 版本上各跑一遍。三处已知缺口见 open 目标。",
-    "asOf": "2026-11-26",
+    "summary": "规划于 2026-12-05 重新确立：上一版写在这个工程的工程地图工具出现之前，描述的是实现而不是意图。v1.0.4 已发布（三个资产、签名者改为 External Communications Sub-Committee、下载回验）。引擎自测 54 项，窗口自测 15 项，CI 在两个 PowerShell 版本上各跑一遍。新增的四条 open 是意图：覆盖式签名、可换的签名后端、分离签名（模板取自 smyt/）、以及改框架时检查模板是否同步。",
+    "asOf": "2026-12-05",
     "metrics": {
       "goalsDone": 10,
-      "goalsOpen": 4
+      "goalsOpen": 8
     }
   },
   "environment": {
@@ -281,6 +282,77 @@
       "source": null,
       "notes": "读取层分类、判决来源、脚本清单这三件事各有一份报告与补丁，都跑过也验过，但采纳与否不在本工程这一侧。地图把它们记成 open，因为它们确实还没落进被维护的那棵树，而不是因为有人在等。",
       "touches": [],
+      "verifiedBy": []
+    },
+    {
+      "id": "overwrite-signing",
+      "title": "覆盖式签名：剥掉旧的再签新的，而不是拒绝",
+      "scope": "capability",
+      "status": "open",
+      "parent": "engine",
+      "after": [
+        "engine"
+      ],
+      "source": "onlysign/engine/pe.py",
+      "notes": "今天的规则是「一个文件永不签第二次」，因为 Authenticode 是追加：签第二次会让账本里「签之前是什么」那个哈希变成上一次签名的输出，那个字段就开始说谎。覆盖式签名把这个冲突解开——剥掉旧签名之后再签，账本记的前状态就是真实的前状态。两条规则可以并存：追加仍然禁止，覆盖成为可以。剥的那一半 PE 已经有（清证书表并截断），MSI 没有：它的签名是包内部的一个流，signtool remove 不认这个格式。这一步也是今天 MSI 卡死的解药——失败一次留下无时间戳签名之后，唯一的出路现在是重建安装包。",
+      "touches": [
+        "onlysign/engine/signer.py",
+        "onlysign/engine/pe.py",
+        "onlysign/engine/container.py"
+      ],
+      "verifiedBy": []
+    },
+    {
+      "id": "sign-backends",
+      "title": "设备：签名后端可以换，Windows 只是其中一个",
+      "scope": "capability",
+      "status": "open",
+      "parent": "engine",
+      "after": [
+        "engine"
+      ],
+      "source": "onlysign/engine/ps.py",
+      "notes": "Windows 专属的东西集中在 ps.py 那 197 行里（49 处调用），其余模块通过它下去。所以「在更多设备上签名」这件事的落点是这一个文件，不是整棵树。没有 Windows 的平台要签 PE，得自己写证书表、CMS SignedData 与时间戳请求，那条路与语言无关——工具换到 C++ 也绕不开它。判据是契约：同一个后端接口，Windows 上一个实现，另一个平台上另一个实现，上层不看是谁在签。验证是另一件事：没有 Windows 的机器能签不能验，这要在输出里说清。",
+      "touches": [
+        "onlysign/engine/ps.py",
+        "onlysign/engine/signer.py",
+        "onlysign/engine/certs.py"
+      ],
+      "verifiedBy": []
+    },
+    {
+      "id": "detached-signing",
+      "title": "软件：装不进签名的格式走分离签名，模板是 smyt/ 那套",
+      "scope": "capability",
+      "status": "open",
+      "parent": "mark",
+      "after": [
+        "mark"
+      ],
+      "source": "smyt/publish-checksums.ps1",
+      "notes": "mark 已经给四种无处安放签名的载体留了摘要（zip 注释、tar 成员、ISO 字段、引导扇区），但那只覆盖了「文件本身有地方放标记」的情况。模板来自本工程的另一条工具链：一份逐文件清单加一份分离签名，清单在产物定稿之后、签名之前生成——顺序反过来就会描述一批已经不是那个样子的字节。这套要覆盖的是装不进签名的那些格式，以及「签了但对方平台不认」的情况。跨平台还带来一个新的诚实问题：同一份产物在两个平台上签出来的摘要必须相同，否则账本会记出两条互相矛盾的记录。",
+      "touches": [
+        "onlysign/mark.py",
+        "smyt/publish-checksums.ps1",
+        "smyt/smyt-blob.ps1"
+      ],
+      "verifiedBy": []
+    },
+    {
+      "id": "template-sync",
+      "title": "改框架时检查模板是否要同步改",
+      "scope": "verification",
+      "status": "open",
+      "parent": "local-toolchain",
+      "after": [
+        "detached-signing"
+      ],
+      "source": null,
+      "notes": "两条工具链现在都归这个工程维护，而它们各自实现了签名的一部分：这里做内嵌签名与账本，那边做分离签名与发布流水。模板被抄过来之后就会分叉，所以需要一条机械的检查而不是提醒。可检验的判据：同一份产物，这里的 mark 与那边的清单必须给出同一个摘要；两边的动词表有交集时，同名动词的语义必须一致。它应该落在自测里，跟着每一次框架改动跑。",
+      "touches": [
+        "onlysign/selftest.py",
+        "smyt/publish-checksums.ps1"
+      ],
       "verifiedBy": []
     }
   ]
