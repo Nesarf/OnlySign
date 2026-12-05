@@ -36,9 +36,20 @@ from . import ledger, pe, ps
 
 # Tried in order. One URL is a single point of failure for a step that is treated as fatal, and the
 # machine this was written on could reach only some of them.
+#
+# The order is experience rather than preference. On 2026-11-26 DigiCert answered and stamped nothing,
+# three attempts running, and only for the MSI; the two PE files signed in the same run were stamped by
+# Sectigo, one of them after DigiCert had already failed it and the rollback had put the file back. So
+# this is not an authority that is down. It is one that answers without stamping, for that format, that
+# day.
+#
+# On a PE that costs a rollback per attempt and the next authority gets its turn. On an MSI it costs the
+# signing, because an MSI signature cannot be rolled back: the file is left carrying an untimestamped
+# signature, and every later attempt is refused as already signed. So the order decides whether the MSI
+# gets signed at all.
 DEFAULT_TIMESTAMP_AUTHORITIES = (
-    "http://timestamp.digicert.com",
     "http://timestamp.sectigo.com",
+    "http://timestamp.digicert.com",
     "http://timestamp.globalsign.com/tsa/r6advanced1",
 )
 
