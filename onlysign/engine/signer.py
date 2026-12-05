@@ -487,8 +487,26 @@ def sign_file(path: str | os.PathLike[str], *, thumbprint: str,
         """Undo an attempt that did not produce a signature worth keeping, and say whether it worked."""
         result.error = reason
         if original is None:
+            # A format whose signature state cannot be captured cannot be put back the way signtool
+            # would put a PE back. An MSI is one: its signature is a stream inside the file rather
+            # than a table at the end, so there is no length to truncate to and no checksum field to
+            # restore -- `capture_state` returns None for it, and this used to be where the story
+            # ended. What the engine did then was nothing, and the file kept a signature that no
+            # authority had stamped: the exact state that made a failed signing unrecoverable,
+            # because every later attempt was refused as "already signed".
+            #
+            # What can be done is the removal. Peeling the failed signature off is not a rollback to
+            # the bytes that were there -- with --force the old signature was deliberately destroyed
+            # before this attempt began -- but it leaves a package that can be signed again, which is
+            # the difference between a retry and a rebuild.
             result.restored = None
+            peeled, detail = peel_signature(path, result.kind)
             result.after_hash = ledger.hash_file(path)
+            if peeled:
+                result.error = reason + f" (the failed signature was peeled off: {detail})"
+            else:
+                result.error = reason + f" and the failed signature could not be peeled: {detail}"
+            result.signature = own_signature(path)
             return
         dropped = pe.restore_state(path, original)
         result.after_hash = ledger.hash_file(path)
