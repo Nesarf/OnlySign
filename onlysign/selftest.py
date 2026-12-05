@@ -1444,6 +1444,77 @@ def main() -> int:
     check("a release list is a file anything can verify",
           a_release_list_is_a_file_anything_can_verify)
 
+    def a_detached_signature_says_which_bytes_it_covers():
+        # A detached signature carries no content: it names the type and expects the bytes to come
+        # from somewhere else. The thing worth proving is that the verifier reads the caller's
+        # bytes, because the failure that looks fine is one that checks the block against itself.
+        #
+        # One trap is recorded here because it cost a pass. `cryptography` writes the signature as
+        # S/MIME unless told otherwise, and S/MIME's canonical form turns a line feed into a
+        # carriage return and line feed -- so the digest inside the signature is a digest of bytes
+        # nobody asked it to sign. `PKCS7Options.Binary` is what makes it cover the bytes as they
+        # lie, and without it this check fails with the message about the attributes having been
+        # moved, which is true and is about the wrong thing.
+        try:
+            import datetime
+
+            from cryptography import x509
+            from cryptography.hazmat.primitives import hashes
+            from cryptography.hazmat.primitives.asymmetric import rsa
+            from cryptography.hazmat.primitives.serialization import Encoding, pkcs7
+            from cryptography.x509.oid import NameOID
+        except ImportError:
+            raise NotTested(
+                "cryptography is not installed, so there is no signing library here to make a "
+                "detached signature with; hand-building one would be a fixture written from the "
+                "same understanding the verifier was written from")
+
+        import hashlib
+
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "OnlySign detached check")])
+        now = datetime.datetime.now(datetime.timezone.utc)
+        certificate = (
+            x509.CertificateBuilder()
+            .subject_name(name)
+            .issuer_name(name)
+            .public_key(key.public_key())
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(now - datetime.timedelta(minutes=5))
+            .not_valid_after(now + datetime.timedelta(days=1))
+            .sign(key, hashes.SHA256())
+        )
+
+        covered = b"0000  a.exe\n1111  b.exe\n"
+        blob = (
+            pkcs7.PKCS7SignatureBuilder()
+            .set_data(covered)
+            .add_signer(certificate, key, hashes.SHA256())
+            .sign(Encoding.DER,
+                  [pkcs7.PKCS7Options.DetachedSignature, pkcs7.PKCS7Options.Binary])
+        )
+
+        report = portable.verify_detached(blob, covered)
+        truthy(report.ok, f"a detached signature over these bytes did not hold: {report.describe()}")
+        same(report.signer.message_digest, hashlib.sha256(covered).digest(),
+             "the digest the signature carries")
+        truthy(report.content_identified,
+               "the report does not say the digest was compared with the bytes supplied")
+
+        # One different byte and it is not a signature over what was handed in.
+        altered = portable.verify_detached(blob, covered + b"\n")
+        falsy(altered.ok, "a detached signature held over bytes it was not made for")
+
+        # And asking it to verify itself -- without the bytes -- refuses rather than guessing: an
+        # empty content is not the same claim as the caller's content.
+        alone = portable.verify(blob)
+        falsy(alone.ok, "a detached signature verified with no content to check against")
+        truthy(any("no content" in problem for problem in alone.problems),
+               f"the refusal does not say the content is missing: {alone.problems}")
+
+    check("a detached signature says which bytes it covers",
+          a_detached_signature_says_which_bytes_it_covers)
+
     # --- the window's structure, without needing a display -------------------- #
     print()
     print("what the window says it offers")

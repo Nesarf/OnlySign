@@ -242,8 +242,13 @@ def _rsa_holds(modulus: int, exponent: int, signature: bytes,
     return True, ""
 
 
-def read(blob: bytes) -> tuple[der.Node, der.Node, der.Node]:
-    """(SignedData, its content, the first SignerInfo) out of a signature block."""
+def read(blob: bytes, *, require_content: bool = True) -> tuple[der.Node, der.Node | None, der.Node]:
+    """(SignedData, its content, the first SignerInfo) out of a signature block.
+
+    ``require_content=False`` is for a detached signature. Its SignedData names the *type* of the
+    content and not the content itself, which is exactly what the shape is meant to be -- so asking
+    for the content there would report a malformed block where the block is right.
+    """
     data = _skip_win_certificate(blob)
     try:
         info, end = der.parse(data, 0)
@@ -266,9 +271,17 @@ def read(blob: bytes) -> tuple[der.Node, der.Node, der.Node]:
 
     # SignedData: version, digestAlgorithms, contentInfo, certificates?, crls?, signerInfos
     content_holder = signed_data.at(2)
-    content = content_holder.at(1)
-    if content.tag == der.CONTEXT_0:
-        content = content.at(0)
+    if len(content_holder.children) < 2:
+        if require_content:
+            raise NotASignature(
+                "the block carries no content, so there is nothing here for the signature to be "
+                "about; a detached signature says what kind of content it covers and expects the "
+                "content to be supplied separately")
+        content = None
+    else:
+        content = content_holder.at(1)
+        if content.tag == der.CONTEXT_0:
+            content = content.at(0)
 
     # signerInfos is the last field of SignedData, and it is found by position rather than by tag.
     # Both digestAlgorithms and signerInfos are SETs, so the first SET in the structure is the
@@ -304,8 +317,44 @@ def verify(blob: bytes) -> Report:
     return report
 
 
-def _verify_signer(report: Report, signed_data: der.Node, content: der.Node,
-                   signer_info: der.Node) -> None:
+def verify_detached(blob: bytes, data: bytes) -> Report:
+    """Whether a detached signature is a signature over these bytes.
+
+    The shape is the one ``signtool sign /p7 <dir> /p7co 1.2.840.113549.1.7.1`` writes: a
+    SignedData that names the content's type and does not include it, and a signer whose
+    messageDigest was computed over the file. That content type is the reason this can be checked
+    at all without Windows -- id-data signs the bytes themselves, where Authenticode's default
+    content type signs a hash structure that only its own machinery can interpret.
+
+    Everything below the content check is shared with `verify`: the signature is over the same
+    authenticated attributes either way, so only "which bytes does the digest cover" differs.
+    """
+    report = Report()
+    try:
+        signed_data, content, signer_info = read(blob, require_content=False)
+    except (NotASignature, der.DerError) as exc:
+        report.problems.append(str(exc))
+        return report
+
+    report.parsed = True
+    report.content_size = len(data)
+
+    try:
+        _verify_signer(report, signed_data, content, signer_info, covered=data)
+    except (NotASignature, der.DerError) as exc:
+        report.problems.append(str(exc))
+        return report
+
+    report.ok = report.signer.signature_ok and not report.problems
+    # The bytes were supplied by the caller, so the digest has been compared with a particular
+    # file and not merely with whatever the block happened to carry.
+    report.content_identified = report.ok
+    report.caveat = ""
+    return report
+
+
+def _verify_signer(report: Report, signed_data: der.Node, content: der.Node | None,
+                   signer_info: der.Node, covered: bytes | None = None) -> None:
     signer = report.signer
 
     # SignerInfo: version, issuerAndSerialNumber, digestAlgorithm, [0] attributes?,
@@ -373,7 +422,13 @@ def _verify_signer(report: Report, signed_data: der.Node, content: der.Node,
             signer.message_digest = der.octets(der.parse_one(attributes[OID_MESSAGE_DIGEST]))
         except der.DerError:
             signer.message_digest = b""
-        content_digest = digest_constructor(content.value).digest()
+        # What the digest covers: the content the block carries, or -- for a detached signature --
+        # the bytes the caller brought. Those are the same rule from the signer's side, which is
+        # why the two paths share everything below here.
+        body = covered if covered is not None else (content.value if content is not None else None)
+        if body is None:
+            raise NotASignature("the block carries neither content nor bytes to check it against")
+        content_digest = digest_constructor(body).digest()
         if signer.message_digest and signer.message_digest != content_digest:
             signer.failures.append(
                 "the digest inside the authenticated attributes is not the digest of the content "
