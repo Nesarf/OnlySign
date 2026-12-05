@@ -604,7 +604,7 @@ Built and checked at every level:
 | the engine | `python -m onlysign.selftest` -- 62 checks, in a scratch directory |
 | the C kernel | `cd c && make check` -- the same 23 behaviour vectors, asked of both implementations |
 | the entry stubs | `cd c && make pier` -- three stubs assembled, two linked and run, all three judged on shape |
-| the window | `python tools/gui_smoke.py` -- 15 checks that open it and press its buttons |
+| the window | `python tools/gui_smoke.py` -- 15 checks that open it and press its buttons; `--offline` reports the one that signs as untested and runs the other fourteen |
 | both PowerShell editions | the same 62 checks under Windows PowerShell and under PowerShell 7 |
 | the executable | about 13 MB, one file: lists certificates, answers `scan --help`, opens its window |
 | reading a container | `python tools/cfb-probe.py <dir>` -- every compound file in it, against its own header |

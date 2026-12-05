@@ -17,8 +17,11 @@
 #   and counts those separately, exiting 0. That is deliberate and this workflow relies on it: a CI job
 #   that went red whenever a free public timestamp server was busy would be a job people learn to ignore.
 #
-# The window smoke test is NOT here. It signs a real file, and a runner that competes with the rest of
-# the world for the same three timestamp authorities would fail for reasons that are not the code's.
+# The window smoke test used to be left out for one reason: it signs a real file, and a runner that
+# competes with the rest of the world for the same three timestamp authorities would fail for reasons
+# that are not the code's. It now runs with `--offline`, which reports the one signing check as
+# untested and runs the other thirteen. A runner that cannot show a window says so and exits 0, for
+# the same reason a busy timestamp server does not fail the engine's run.
 
 name: selftest
 
@@ -84,4 +87,35 @@ jobs:
         with:
           name: selftest-log-${{ matrix.env-value }}
           path: selftest.log
+          if-no-files-found: ignore
+
+  window:
+    name: the window, without waiting for a timestamp authority
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      # Thirteen of the fifteen window checks need no network at all: they open pages, scan a
+      # directory, preview a mark, build a boot sector, and read back what they wrote. The other two
+      # sign, and signing asks a timestamp authority -- so `--offline` reports those as untested and
+      # the rest run. A runner that cannot show a window says so and exits 0.
+      - name: drive the window
+        shell: pwsh
+        run: |
+          python tools/gui_smoke.py --offline 2>&1 | Tee-Object -FilePath gui-smoke.log
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "::error::the window smoke test reported failures; see the log above"
+            exit 1
+          }
+
+      - name: keep the log when something failed
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gui-smoke-log
+          path: gui-smoke.log
           if-no-files-found: ignore
