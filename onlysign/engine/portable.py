@@ -23,6 +23,8 @@ Python's integers do the modular exponentiation, so there is no dependency here 
 from __future__ import annotations
 
 import hashlib
+import os
+import struct
 from dataclasses import dataclass, field
 
 from . import der
@@ -55,6 +57,9 @@ DIGEST_INFO_PREFIX = {
     "sha384": bytes.fromhex("3041300d060960864801650304020205000430"),
     "sha512": bytes.fromhex("3051300d060960864801650304020305000440"),
 }
+
+# The same table read the other way: a name from a report back to the function that produces it.
+DIGEST_CONSTRUCTORS = {name: constructor for name, constructor in DIGESTS.values()}
 
 NAME_OIDS = {
     "2.5.4.3": "CN",
@@ -117,7 +122,9 @@ class Report:
             return f"the signature does not hold: {'; '.join(self.problems)}"
         text = (f"signed by {who}, {self.signer.digest_algorithm} over "
                 f"{self.content_size} byte(s) of signed content")
-        if not self.content_identified:
+        if self.content_identified:
+            text += "; the digest it carries is this file's"
+        else:
             text += ("; the signature holds, and the content it covers has not been compared with "
                      "any file here")
         return text
@@ -379,3 +386,118 @@ def _verify_signer(report: Report, signed_data: der.Node, content: der.Node,
     if not holds:
         signer.failures.append(why)
         report.problems.extend(signer.failures)
+
+
+# --- the file the signature is about ------------------------------------------------------------ #
+
+# Authenticode signs a structure that names a digest of the image, not the image itself. Computing
+# that digest means leaving three ranges out rather than hashing the bytes as they lie: the four-byte
+# checksum field, the eight-byte certificate-table entry, and the certificate table itself.
+#
+# All three, or every real signature fails while every real file still looks fine -- and the person
+# reading the report has no reason to suspect the runner rather than the artifact. So the list is
+# written out here instead of being remembered, and the self-test proves it against a real signature:
+# the digest the block carries can only match if all three were skipped correctly.
+
+def _pe_layout(data: bytes) -> tuple[int, int, int, int]:
+    """(checksum offset, table-entry offset, table offset, table size) out of a PE image."""
+    if len(data) < 0x40 or data[:2] != b"MZ":
+        raise NotASignature("this file is not a PE image")
+    pe_offset = struct.unpack_from("<I", data, 0x3C)[0]
+    if pe_offset <= 0 or pe_offset + 24 >= len(data) or data[pe_offset:pe_offset + 4] != b"PE\0\0":
+        raise NotASignature("the DOS header does not point at a PE header")
+    optional = pe_offset + 24
+    if optional + 2 > len(data):
+        raise NotASignature("the optional header runs past the end of the bytes")
+    magic = struct.unpack_from("<H", data, optional)[0]
+    if magic == 0x10B:
+        directory = optional + 96
+    elif magic == 0x20B:
+        directory = optional + 112
+    else:
+        raise NotASignature(f"optional-header magic 0x{magic:04x} is neither PE32 nor PE32+")
+    checksum = optional + 64
+    entry = directory + 4 * 8
+    if entry + 8 > len(data) or checksum + 4 > len(data):
+        raise NotASignature("the data directory runs past the end of the bytes")
+    table_offset, table_size = struct.unpack_from("<II", data, entry)
+    return checksum, entry, table_offset, table_size
+
+
+def authenticode_digest(data: bytes, algorithm: str = "sha256") -> bytes:
+    """The digest Authenticode signs: the image with those three ranges left out."""
+    constructor = DIGEST_CONSTRUCTORS.get(algorithm)
+    if constructor is None:
+        raise NotASignature(f"{algorithm} is not a digest this verifier knows")
+    checksum, entry, table_offset, table_size = _pe_layout(data)
+
+    holes = [(checksum, checksum + 4), (entry, entry + 8)]
+    if table_size and table_offset:
+        holes.append((table_offset, table_offset + table_size))
+    holes.sort()
+
+    # Hashing the pieces in order is the same value as hashing one buffer with the holes cut out,
+    # and it does not require a second copy of the file.
+    hasher = constructor()
+    cursor = 0
+    for start, end in holes:
+        hasher.update(data[cursor:start])
+        cursor = end
+    hasher.update(data[cursor:])
+    return hasher.digest()
+
+
+def signed_image_digest(blob: bytes) -> tuple[str, bytes]:
+    """The digest algorithm and value the signature says the *image* has.
+
+    ``SpcIndirectDataContent ::= SEQUENCE { data, messageDigest DigestInfo }``. The second field is
+    about the file; the block's own messageDigest attribute is about this structure. Two digests, two
+    questions, and only this one is about the artifact.
+    """
+    _signed_data, content, _signer = read(blob)
+    digest_info = content.at(1)
+    algorithm = der.oid(digest_info.at(0).at(0))
+    name = DIGESTS.get(algorithm, ("", None))[0]
+    return name, der.octets(digest_info.at(1))
+
+
+def verify_file(path: str | os.PathLike[str]) -> Report:
+    """Both halves: the signature holds, and the digest it carries is this file's."""
+    with open(path, "rb") as fh:
+        data = fh.read()
+
+    report = Report()
+    try:
+        _checksum, _entry, table_offset, table_size = _pe_layout(data)
+    except NotASignature as exc:
+        report.problems.append(str(exc))
+        return report
+    if not table_size or not table_offset:
+        report.problems.append("this file carries no embedded signature")
+        return report
+
+    blob = data[table_offset:table_offset + table_size]
+    report = verify(blob)
+    if not report.ok:
+        return report
+
+    try:
+        name, expected = signed_image_digest(blob)
+    except (NotASignature, der.DerError) as exc:
+        report.ok = False
+        report.problems.append(f"the digest inside the signed structure is not readable: {exc}")
+        return report
+    if not name:
+        report.ok = False
+        report.problems.append("the signed structure names a digest algorithm this verifier does "
+                               "not know")
+        return report
+
+    if authenticode_digest(data, name) != expected:
+        report.ok = False
+        report.problems.append(f"the signature carries the {name} digest of a different image, so "
+                               f"this file is not the one it was made for")
+        return report
+
+    report.content_identified = True
+    return report

@@ -1603,6 +1603,60 @@ def main() -> int:
     check("a signature holds without asking any Windows",
           a_signature_holds_without_asking_any_windows)
 
+    def a_signature_says_this_file_is_the_one():
+        # The block above proves a signature was made by the key its certificate names. It does not
+        # prove the signature is about this file: Authenticode signs a structure that names a digest
+        # of the image, and the second step is comparing that digest against the image.
+        #
+        # A built binary is needed, because the signature has to be inside an image whose body can be
+        # hashed. dist/ is not in version control, so a checkout that has not been built reports not
+        # tested rather than passing on nothing.
+        candidates = [ROOT / "dist" / "OnlySign.exe", ROOT / "dist" / "OnlySign-console.exe"]
+        path = next((candidate for candidate in candidates if candidate.is_file()), None)
+        if path is None:
+            raise NotTested("this checkout has no built binary to hold a file-level signature")
+
+        report = portable.verify_file(path)
+        truthy(report.ok, f"a real signed binary did not verify: {report.describe()}")
+        truthy(report.content_identified,
+               "the digest the signature carries was never compared with the file")
+        truthy("is this file's" in report.describe(),
+               f"the report does not say the digest matched: {report.describe()!r}")
+
+        data = path.read_bytes()
+        _checksum, _entry, table_offset, table_size = portable._pe_layout(data)
+        intact = portable.authenticode_digest(data, "sha256")
+
+        # Changing the certificate table must not change the image digest: that range is one of the
+        # three the specification leaves out, and a version that hashed it would report every signed
+        # file as altered the moment it was signed.
+        moved_signature = bytearray(data)
+        moved_signature[table_offset + table_size // 2] ^= 0xFF
+        same(portable.authenticode_digest(bytes(moved_signature), "sha256"), intact,
+             "the image digest changed when only the signature block did")
+
+        # Changing the body must change it, and the file-level verdict must stop holding.
+        holes = [( _checksum, _checksum + 4), (_entry, _entry + 8), (table_offset,
+                table_offset + table_size)]
+        position = table_offset // 2
+        for start, end in holes:
+            if start <= position < end:
+                position = start - 16
+        altered = bytearray(data)
+        altered[position] ^= 0xFF
+        falsy(portable.authenticode_digest(bytes(altered), "sha256") == intact,
+              "the image digest did not change when the body did")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / path.name
+            target.write_bytes(bytes(altered))
+            caught = portable.verify_file(target)
+        falsy(caught.ok, "a signature was reported as describing a file whose body was altered")
+        truthy(caught.problems, "it was refused without saying why")
+
+    check("a signature says this file is the one it was made for",
+          a_signature_says_this_file_is_the_one)
+
     def the_readme_describes_this_repository_truthfully():
         # A page that describes the code is part of the code's surface, and every claim on it has gone
         # stale at least once: the count said 52 while 53 ran, and a topic on the repository page named a
