@@ -101,6 +101,16 @@ PHRASES: dict[str, dict[str, str]] = {
     "signing_failed": {"en": "The door cannot be opened from this side.",
                        "zh": "门不能从这一侧打开。",
                        "ja": "扉はこちら側から開けられません。"},
+    # Not a failure and not a success: every file was already signed, so nothing was written.
+    # The same vein as the other two -- a line from Elden Ring, spoken by the spirit hiding in Fort
+    # Laiedd who means to get back to Volcano Manor.
+    #
+    #   en  the game's own line, in the shorter of the two forms the wikis record
+    #   zh  the operator's wording, which is also how the line circulates
+    #   ja  a rendering; not checked against the Japanese release
+    "nothing_signed": {"en": "Heh heh... I'll survive, I swear it.",
+                       "zh": "嘻嘻，我一定要活下去......",
+                       "ja": "ふふふ、私は生き残らなければ……"},
     "answered_cli": {"en": "   [answered on the command line]", "zh": "   [已在命令行上作答]",
                      "ja": "   [命令行で答えました]"},
     "answer_again": {"en": "Please answer Y or N.", "zh": "请回答 Y 或 N。",

@@ -161,8 +161,16 @@ def _cmd_sign(args: argparse.Namespace) -> int:
         print(line)
 
     closing = phrases.table(getattr(args, "language", ""))
+    # Three endings, because there are three outcomes worth naming apart: something failed,
+    # nothing failed but nothing was signed either, and at least one signature landed.
+    if outcome.failed:
+        closing_key = "signing_failed"
+    elif outcome.skipped and not outcome.signed:
+        closing_key = "nothing_signed"
+    else:
+        closing_key = "bonfire"
     print()
-    print(closing.get("signing_failed" if outcome.failed else "bonfire", ""))
+    print(closing.get(closing_key, ""))
     return 1 if outcome.failed else 0
 
 
