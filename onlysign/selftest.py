@@ -35,7 +35,8 @@ from onlysign import i18n  # noqa: E402
 from onlysign import mark  # noqa: E402
 from onlysign import notice as notice_module  # noqa: E402
 from onlysign.engine import (  # noqa: E402
-    audit, bootmark, certs, container, discover, gate, ledger, pe, ps, signer, trust, workflow,
+    audit, backend as backends, bootmark, certs, container, discover, gate, ledger, pe, ps, signer,
+    trust, workflow,
 )
 
 PASSED = 0
@@ -1464,6 +1465,87 @@ def main() -> int:
 
     check("both toolchains agree on what a digest and a signature are",
           both_toolchains_agree_on_what_a_digest_and_a_signature_are)
+
+    def a_backend_says_what_it_cannot_do():
+        # Three questions go to the operating system here -- sign, read the signature the file
+        # carries, ask this machine whether it trusts it -- and on this machine one library answers
+        # all three, which makes them look inseparable. They are not: a machine with no Windows on
+        # it can sign, and cannot answer either of the other two. The shape worth checking is that
+        # the gap is a stated claim rather than an exception, because the alternative is an engine
+        # that finds out too late, or -- as it did until now -- finishes signing and then throws
+        # while reporting the result.
+        #
+        # The machine that lacks Windows cannot be borrowed for a check, so the missing answer is
+        # simulated by wrapping the live backend in one with a hole in it. That is honest here
+        # because what is missing is a callable slot, and everything else -- the signing, the
+        # reading, the file -- stays real.
+        live = backends.select()
+        for verb in backends.ACTIONS:
+            truthy(live.can(verb), f"the backend chosen on this machine cannot {verb}")
+            same(live.why(verb), "", f"the backend gave a reason for a verb it can do: {verb}")
+
+        sdk = backends.get(signer.BACKEND_SIGNTOOL)
+        falsy(sdk.can(backends.READ), "signtool claims to read a signature out of a file")
+        truthy(sdk.why(backends.READ),
+               "signtool declines to read a signature and gives no reason, which reads as an oversight")
+        for verb in sdk.missing():
+            truthy(sdk.why(verb), f"signtool cannot {verb} and does not say why")
+
+        target = scratch / "no-trust-store.exe"
+        shutil.copy2(sample_source(args.sample), target)
+        pe.strip_signature(target)
+
+        # A backend that can sign but cannot read: refused before the file is touched, because the
+        # rule that a file is never signed twice rests entirely on being able to read the one it
+        # carries. Signing blind would append a second signature to any file that already had one,
+        # so the refusal is the safe answer rather than a limitation to work around.
+        before = ledger.hash_file(target)
+        thumbprint = throwaway.thumbprint if throwaway else "0" * 40
+        half = backends.Backend(
+            name="half", label="a stand-in that can sign and cannot read",
+            actions={backends.SIGN: live.require(backends.SIGN)},
+            why_not={backends.READ: "cannot read a signature back"})
+        refused = signer.sign_file(target, thumbprint=thumbprint, backend=half)
+        falsy(refused.ok, "a backend that cannot read was allowed to sign")
+        truthy("read a signature" in refused.error,
+               f"the refusal does not name the missing verb: {refused.error!r}")
+        same(ledger.hash_file(target), before, "the file after a run with a backend that cannot read")
+
+        # And one that can do nothing names the first verb it was asked for.
+        nothing = backends.absent("nothing is installed here")
+        blocked = signer.sign_file(target, thumbprint=thumbprint, backend=nothing)
+        falsy(blocked.ok, "a backend that can do nothing was allowed to report a signing")
+        truthy("can sign" in blocked.error, f"the refusal does not name signing: {blocked.error!r}")
+        same(ledger.hash_file(target), before, "the file after a run with no usable backend")
+
+        # The same hole, one verb smaller: sign and read, no trust store. That is the shape a
+        # machine without Windows has, and what it must do is sign and then say it cannot answer.
+        if throwaway is None:
+            raise NotTested("no throwaway certificate, so there is nothing to sign with")
+        no_trust = backends.Backend(
+            name="no-trust", label="a signing key with no trust store",
+            actions={backends.SIGN: live.require(backends.SIGN),
+                     backends.READ: live.require(backends.READ)},
+            why_not={backends.VERDICT: "this backend asks no trust store"})
+        signed = signer.sign_file(
+            target, thumbprint=throwaway.thumbprint, backend=no_trust,
+            timestamp_authorities=[UNREACHABLE_AUTHORITY], allow_untimestamped=True)
+        truthy(signed.ok, f"a backend that can sign did not: {signed.error or signed.skipped}")
+        same(signed.backend, "no-trust", "the backend named on the result")
+        truthy(signed.verdict is None, "a verdict appeared from a backend that asks no trust store")
+        same(signed.verdict_absent, "this backend asks no trust store",
+             "the sentence explaining why there is no verdict")
+
+        # And the run that cannot start says so once, in its notes, without walking the file list.
+        impossible = workflow.Plan(paths=[str(target)], thumbprint=throwaway.thumbprint,
+                                   backend=backends.absent("nothing on this machine can sign"))
+        outcome = workflow.execute(impossible, dry_run=False)
+        falsy(outcome.results, "a run with no usable backend still went through the file list")
+        truthy(any("nothing on this machine can sign" in note for note in outcome.notes),
+               f"a run with no usable backend said nothing about it: {outcome.notes}")
+
+    check("a backend says what it cannot do, and the gap is a sentence",
+          a_backend_says_what_it_cannot_do)
 
     def the_readme_describes_this_repository_truthfully():
         # A page that describes the code is part of the code's surface, and every claim on it has gone

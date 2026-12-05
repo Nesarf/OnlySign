@@ -22,6 +22,7 @@ import shutil
 from dataclasses import dataclass, field
 from typing import Any, Callable, Iterable
 
+from . import backend as backends
 from . import certs, ledger, pe, signer, trust
 
 TRUST_NONE = "none"
@@ -51,7 +52,7 @@ class Plan:
     timestamp_authorities: tuple[str, ...] = signer.DEFAULT_TIMESTAMP_AUTHORITIES
     allow_untimestamped: bool = False
     force: bool = False
-    backend: str = signer.BACKEND_POWERSHELL
+    backend: str | backends.Backend = backends.AUTO
     output_dir: str = ""
     trust: str = TRUST_NONE
 
@@ -90,6 +91,36 @@ class Outcome:
                 f"{len(self.failed)} failed, {len(self.copies)} copied")
 
 
+def resolve_backend(plan: Plan) -> backends.Backend:
+    """The backend this plan would sign with, resolved once so preview and execute agree.
+
+    Both callers go through here rather than each doing its own lookup, because the interesting
+    failure -- "this machine cannot do the job" -- has to be visible in the preview and fatal in the
+    execution. Two lookups would be two chances for those to disagree.
+    """
+    if isinstance(plan.backend, backends.Backend):
+        return plan.backend
+    return backends.select(plan.backend, needs=(backends.SIGN, backends.READ))
+
+
+def _signing_state(chosen: backends.Backend, path: str, kind: str, force: bool) -> tuple[str, str]:
+    """What this file looks like now, and what would happen to it: (state, mark).
+
+    Reading goes through the backend too, so a preview never claims more than the run could deliver.
+    A backend that cannot read leaves the state unknown rather than guessing "unsigned" -- guessing
+    there is what would let a preview promise a signing that the run then refuses.
+    """
+    if not chosen.can(backends.READ):
+        return "unknown: this backend cannot read a signature", "would refuse"
+    try:
+        own = chosen.require(backends.READ)(path)
+    except Exception as exc:                                  # noqa: BLE001 - a preview, not a step
+        return f"unknown: reading the signature failed ({exc})", "would refuse"
+    state = f"already signed by {own.subject}" if own.present else "unsigned"
+    mark = "would sign" if (pe.signable(kind) and not own.present) or force else "would skip"
+    return state, mark
+
+
 def preview(plan: Plan) -> list[str]:
     """What would happen, in words, without touching anything."""
     lines: list[str] = []
@@ -99,7 +130,17 @@ def preview(plan: Plan) -> list[str]:
                  f"  ({'expired' if certificate.expired else str(certificate.days_left()) + ' days left'})")
     if not certificate.permits_code_signing:
         lines.append("              WARNING: this certificate does not permit code signing")
-    lines.append(f"backend     : {plan.backend}")
+    chosen = resolve_backend(plan)
+    lines.append(f"backend     : {chosen.describe()}")
+    if chosen.chosen_because:
+        lines.append(f"              chosen because {chosen.chosen_because}")
+    for verb in (backends.SIGN, backends.READ):
+        if not chosen.can(verb):
+            # Said here, in the plan, because this is the last moment before a file is touched. The
+            # two verbs are required for different reasons and both are worth naming: signing is the
+            # job, and reading is how the engine knows not to append a second signature.
+            lines.append(f"              this run needs to {backends.natural(verb)}, which it cannot: "
+                         f"{chosen.why(verb)}")
     lines.append(f"ledger      : {plan.ledger_at()}")
     if plan.output_dir:
         lines.append(f"copies go to: {plan.output_dir}")
@@ -115,10 +156,8 @@ def preview(plan: Plan) -> list[str]:
             lines.append(f"  MISSING  {path}")
             continue
         kind = pe.identify(path)
-        own = signer.own_signature(path)
-        state = f"already signed by {own.subject}" if own.present else "unsigned"
-        mark = "would sign" if (pe.signable(kind) and not own.present) or plan.force else "would skip"
-        lines.append(f"  {mark:<10} {os.path.basename(path)}  [{pe.describe(kind)}, {state}]")
+        state, mark = _signing_state(chosen, path, kind, plan.force)
+        lines.append(f"  {mark:<12} {os.path.basename(path)}  [{pe.describe(kind)}, {state}]")
     return lines
 
 
@@ -129,6 +168,16 @@ def execute(plan: Plan, *, dry_run: bool = True,
     outcome = Outcome()
     if dry_run:
         raise ValueError("execute() is the real thing; use preview() for a dry run")
+
+    # Refused once, before the first file is touched. `sign_file` refuses the same way per file, but
+    # a run that cannot possibly work should say so once rather than N times, and should not create
+    # a copy directory first for a run that is going to sign nothing. It goes before the certificate
+    # lookup on purpose: whether this machine can sign at all is a more basic fact than whether the
+    # named certificate happens to be installed.
+    chosen = resolve_backend(plan)
+    if not chosen.can(backends.SIGN):
+        outcome.notes.append(f"nothing on this machine can sign: {chosen.why(backends.SIGN)}")
+        return outcome
 
     certificate = plan.certificate()
     destination = plan.output_dir
@@ -141,7 +190,7 @@ def execute(plan: Plan, *, dry_run: bool = True,
             path, thumbprint=plan.thumbprint,
             timestamp_authorities=plan.timestamp_authorities,
             allow_untimestamped=plan.allow_untimestamped, force=plan.force,
-            backend=plan.backend)
+            backend=chosen)
         outcome.results.append(result)
 
         if result.skipped:

@@ -32,6 +32,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Iterable
 
+from . import backend as backends
 from . import ledger, pe, ps
 
 # Tried in order. One URL is a single point of failure for a step that is treated as fatal, and the
@@ -101,6 +102,10 @@ class SignResult:
     after_hash: str = ""
     signature: OwnSignature | None = None
     verdict: Verdict | None = None
+    # Why there is no verdict, when there is none. Signed on a machine with no Windows on it, there
+    # is nothing to ask; that is a fact about this run and it belongs in the result rather than in
+    # an exception thrown after the file was already signed.
+    verdict_absent: str = ""
     backend: str = ""
     timestamp_authority: str = ""
     attempts: list[str] = field(default_factory=list)
@@ -385,6 +390,62 @@ def _sign_with_signtool(exe: str, path: str, thumbprint: str, timestamp_url: str
     }
 
 
+# --- what the two backends claim, and what they cannot do --------------------- #
+
+def _powershell_backend() -> backends.Backend:
+    """The cmdlet backend. It answers all three questions, because Windows is what answers them.
+
+    Permission to say so is checked rather than assumed: `ps.available()` runs one command in a
+    child process to prove `Set-AuthenticodeSignature` resolves. That is not paranoia directed at
+    Windows; it is what a missing module path looks like, and it happened here.
+    """
+    if ps.available():
+        return backends.Backend(
+            name=BACKEND_POWERSHELL, label="the Windows cmdlet",
+            actions={
+                backends.SIGN: _sign_with_powershell,
+                backends.READ: own_signature,
+                backends.VERDICT: windows_verdict,
+            })
+    reason = ("no PowerShell on this machine can run the cmdlet, and every one of these questions "
+              "is answered by it here")
+    return backends.absent(reason, name=BACKEND_POWERSHELL, label="the Windows cmdlet")
+
+
+def _signtool_backend() -> backends.Backend:
+    """The SDK's signer: it can sign, and it declines the other two questions.
+
+    Declining is a statement about the tool rather than about the platform. `signtool verify /pa`
+    does ask a trust store, so its answer mixes the two questions this engine keeps apart, and its
+    report is written for a person to read rather than composed for a caller to consume. Saying
+    that plainly is better than letting the gap be discovered by a caller who assumed a backend is
+    a complete set of answers.
+    """
+    why = {
+        backends.READ: ("signtool reports on a signature rather than reading it out, and its report "
+                        "is composed for a person"),
+        backends.VERDICT: ("signtool verify asks a trust store, so its verdict mixes this question "
+                           "with the other one"),
+    }
+    exe = find_signtool()
+    actions = {}
+    if exe:
+        actions[backends.SIGN] = (
+            lambda path, thumbprint, url: _sign_with_signtool(exe, path, thumbprint, url))
+    else:
+        why[backends.SIGN] = "signtool was asked for and is not on this machine"
+    return backends.Backend(name=BACKEND_SIGNTOOL, label="the SDK signer",
+                            actions=actions, why_not=why)
+
+
+# Registered at import, factories rather than values: probing a machine costs a subprocess, and only
+# the backends this run actually weighs should pay it. The cmdlet goes first because it is the only
+# one here that can read a signature back, and reading is not optional -- `sign_file` has to know
+# whether a file already carries one before it can decide that signing it again is safe.
+backends.register(BACKEND_POWERSHELL, _powershell_backend, priority=10)
+backends.register(BACKEND_SIGNTOOL, _signtool_backend, priority=20)
+
+
 # --- signing ------------------------------------------------------------------ #
 
 def attempt_outcome(signature: OwnSignature) -> str:
@@ -407,7 +468,7 @@ def attempt_outcome(signature: OwnSignature) -> str:
 def sign_file(path: str | os.PathLike[str], *, thumbprint: str,
               timestamp_authorities: Iterable[str] = DEFAULT_TIMESTAMP_AUTHORITIES,
               allow_untimestamped: bool = False, force: bool = False,
-              backend: str = BACKEND_POWERSHELL) -> SignResult:
+              backend: str | backends.Backend = backends.AUTO) -> SignResult:
     """Sign one file, and report exactly what happened to it -- including what it looks like now."""
     path = os.path.abspath(str(path))
     result = SignResult(path=path)
@@ -415,12 +476,29 @@ def sign_file(path: str | os.PathLike[str], *, thumbprint: str,
         result.error = "no such file"
         return result
 
+    # Which backend is doing this, settled before anything is touched. Two verbs are required and
+    # neither is optional: `sign` because that is the job, and `read` because reading the signature
+    # the file already carries is the only way this function can know that signing it again would
+    # append a second one. A backend that can sign but cannot read is therefore refused here, with
+    # its own explanation, rather than allowed to sign blind. That gap is not hypothetical -- it is
+    # what a backend on a machine with no Windows on it would have today, since parsing PKCS#7 out
+    # of the file is the other goal, not this one.
+    chosen = (backend if isinstance(backend, backends.Backend)
+              else backends.select(backend, needs=(backends.SIGN, backends.READ)))
+    result.backend = chosen.name
+    for verb in (backends.SIGN, backends.READ):
+        if not chosen.can(verb):
+            result.error = f"nothing here can {backends.natural(verb)}: {chosen.why(verb)}"
+            return result
+    sign_here = chosen.require(backends.SIGN)
+    read_here = chosen.require(backends.READ)
+
     result.kind = pe.identify(path)
     if not pe.signable(result.kind):
         result.skipped = f"{pe.describe(result.kind)} -- not something Authenticode signs"
         return result
 
-    existing = own_signature(path)
+    existing = read_here(path)
     if existing.present:
         if not force:
             result.skipped = (f"already carries a signature from {existing.subject}; signing again "
@@ -472,16 +550,10 @@ def sign_file(path: str | os.PathLike[str], *, thumbprint: str,
             original = pe.capture_state(path) if original is not None else None
             result.repaired = True
 
-    if backend == BACKEND_SIGNTOOL:
-        exe = find_signtool()
-        if not exe:
-            result.error = "signtool was asked for and is not on this machine"
-            return result
-        result.backend = BACKEND_SIGNTOOL
-        attempt = lambda url: _sign_with_signtool(exe, path, thumbprint, url)  # noqa: E731
-    else:
-        result.backend = BACKEND_POWERSHELL
-        attempt = lambda url: _sign_with_powershell(path, thumbprint, url)  # noqa: E731
+    # One call shape for every backend: a path, a thumbprint, and the authority to ask this time.
+    # The backend was resolved and its two required verbs claimed above, so there is no branch here
+    # for which one this is -- that branch is the thing this abstraction exists to remove.
+    attempt = lambda url: sign_here(path, thumbprint, url)  # noqa: E731
 
     def roll_back(reason: str) -> None:
         """Undo an attempt that did not produce a signature worth keeping, and say whether it worked."""
@@ -506,7 +578,7 @@ def sign_file(path: str | os.PathLike[str], *, thumbprint: str,
                 result.error = reason + f" (the failed signature was peeled off: {detail})"
             else:
                 result.error = reason + f" and the failed signature could not be peeled: {detail}"
-            result.signature = own_signature(path)
+            result.signature = read_here(path)
             return
         dropped = pe.restore_state(path, original)
         result.after_hash = ledger.hash_file(path)
@@ -516,7 +588,7 @@ def sign_file(path: str | os.PathLike[str], *, thumbprint: str,
         else:
             result.error = (reason + " and the file could NOT be put back exactly as it was; its hash "
                                      "has changed and it should be restored from a copy")
-        result.signature = own_signature(path)
+        result.signature = read_here(path)
 
     last_error = ""
     stamped = False
@@ -529,7 +601,7 @@ def sign_file(path: str | os.PathLike[str], *, thumbprint: str,
         result.attempts.append(url)
         last_error = str(outcome.get("message", "")) if isinstance(outcome, dict) else ""
 
-        signature = own_signature(path)
+        signature = read_here(path)
         if attempt_outcome(signature) == STAMPED:
             result.timestamp_authority = url
             result.error = ""
@@ -563,7 +635,7 @@ def sign_file(path: str | os.PathLike[str], *, thumbprint: str,
         except Exception as exc:                                  # noqa: BLE001
             last_error = str(exc)
 
-    signature = own_signature(path)
+    signature = read_here(path)
     if not signature.present:
         result.error = f"the file carries no signature after signing: {last_error}".strip(": ")
         result.signature = signature
@@ -577,5 +649,16 @@ def sign_file(path: str | os.PathLike[str], *, thumbprint: str,
     result.ok = True
     result.signature = signature
     result.after_hash = ledger.hash_file(path)
-    result.verdict = windows_verdict(path)
+    # The third question, and the one a backend is allowed to lack. It is asked here -- after the
+    # file is signed, and only to describe the result -- so no answer must never undo a signing that
+    # worked. This was an unguarded call until now: on a machine with no PowerShell the exception
+    # arrived after the signature was already in the file, so a signing that succeeded reported
+    # itself as a crash. A missing answer is a sentence on the result instead.
+    if chosen.can(backends.VERDICT):
+        try:
+            result.verdict = chosen.require(backends.VERDICT)(path)
+        except Exception as exc:                                  # noqa: BLE001 - a report, not a step
+            result.verdict_absent = f"the backend could not answer for trust: {exc}"
+    else:
+        result.verdict_absent = chosen.why(backends.VERDICT)
     return result

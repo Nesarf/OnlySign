@@ -21,11 +21,11 @@
     }
   },
   "status": {
-    "summary": "规划于 2026-12-05 重新确立，范围按设备扩到「打印机、编程设备、上世纪的可读写设备」，并因此把 C 列为一层：无依赖内核，为编不出别的东西的平台准备。v1.0.4 已发布。引擎自测 57 项，窗口自测 15 项。行为基准已立：tests/ 有 23 条 case，Python 侧全过，C 侧还空着，缺席时报未测而不是通过。签名身份与它的模板已收口成自测里的一问。覆盖式签名已完并在真包上验过，MSI 不再签一次失败就锁死。字节区间已落成 slot.py：签名现在被描述成一组 (offset, length)，格式只负责算出这组区间。模板同步的三半——签名身份、摘要算法、同名动作——都落成了自测。仍 open 的是意图：可换的签名后端、分离签名（模板取自 smyt/）、能离开 Windows 的验证器、C 内核、给它做入口的汇编驿桩。",
+    "summary": "规划于 2026-12-05 重新确立，范围按设备扩到「打印机、编程设备、上世纪的可读写设备」，并因此把 C 列为一层：无依赖内核，为编不出别的东西的平台准备。v1.0.4 已发布。引擎自测 59 项，窗口自测 15 项。行为基准已立：tests/ 有 23 条 case，Python 侧全过，C 侧还空着，缺席时报未测而不是通过。签名身份与它的模板已收口成自测里的一问。覆盖式签名已完并在真包上验过，MSI 不再签一次失败就锁死。字节区间已落成 slot.py：签名现在被描述成一组 (offset, length)，格式只负责算出这组区间。模板同步的三半——签名身份、摘要算法、同名动作——都落成了自测。可换的签名后端已落成 backend.py：三个动词各是一格声明，上层不再问是谁在签，缺的那一格是一句话而不是签完之后的一次异常。仍 open 的是意图：分离签名（模板取自 smyt/）、能离开 Windows 的验证器、C 内核、给它做入口的汇编驿桩。",
     "asOf": "2026-12-06",
     "metrics": {
-      "goalsDone": 13,
-      "goalsOpen": 9
+      "goalsDone": 14,
+      "goalsOpen": 8
     }
   },
   "environment": {
@@ -142,13 +142,13 @@
     },
     {
       "id": "selftest",
-      "title": "引擎自测：55 项，其中若干项按依赖缺席如实报未测",
+      "title": "引擎自测：59 项，其中若干项按依赖缺席如实报未测",
       "scope": "verification",
       "status": "done",
       "parent": "engine",
       "after": [],
       "source": "onlysign/selftest.py",
-      "notes": "能报「未测」的共八处来源：四项要靠时间戳权威应答，一项要 unicorn 执行引导扇区机器码，一项要 pycdlib 造出真 ISO，一项要那个被忽略的身份文件，一项要 smyt/ 工具链在检出里。未测不计入失败，因为一个会因为公共时间戳服务器忙而变红的 job，是教人忽略它的 job。",
+      "notes": "能报「未测」的共九处来源：四项要靠时间戳权威应答，一项要 unicorn 执行引导扇区机器码，一项要 pycdlib 造出真 ISO，一项要那个被忽略的身份文件，一项要 smyt/ 工具链在检出里，一项要一个能造出丢弃证书的 PowerShell。未测不计入失败，因为一个会因为公共时间戳服务器忙而变红的 job，是教人忽略它的 job。",
       "touches": [
         "onlysign/selftest.py"
       ],
@@ -307,19 +307,24 @@
       "id": "sign-backends",
       "title": "设备：签名后端可以换，Windows 只是其中一个",
       "scope": "capability",
-      "status": "open",
+      "status": "done",
       "parent": "engine",
       "after": [
         "engine"
       ],
-      "source": "onlysign/engine/ps.py",
-      "notes": "Windows 专属的东西集中在 ps.py 那 197 行里（49 处调用），其余模块通过它下去。所以「在更多设备上签名」这件事的落点是这一个文件，不是整棵树。没有 Windows 的平台要签 PE，得自己写证书表、CMS SignedData 与时间戳请求，那条路与语言无关——工具换到 C++ 也绕不开它。判据是契约：同一个后端接口，Windows 上一个实现，另一个平台上另一个实现，上层不看是谁在签。验证是另一件事：没有 Windows 的机器能签不能验，这要在输出里说清。",
+      "source": "onlysign/engine/backend.py",
+      "notes": "Windows 专属的东西集中在 ps.py 那 197 行里（49 处调用），其余模块通过它下去。所以「在更多设备上签名」这件事的落点是这一个文件，不是整棵树。没有 Windows 的平台要签 PE，得自己写证书表、CMS SignedData 与时间戳请求，那条路与语言无关——工具换到 C++ 也绕不开它。判据是契约：同一个后端接口，Windows 上一个实现，另一个平台上另一个实现，上层不看是谁在签。验证是另一件事：没有 Windows 的机器能签不能验，这要在输出里说清。2026-12-06 落地为 onlysign/engine/backend.py。三个动词各有名字，按问的问题命名而不是按答它的工具命名：sign、own-signature、trust-verdict。一个后端是一张名字、对每一格的主张、以及做不到的那几格各自的理由。做不到不是异常而是一个能提前被问到的值——上层要打印计划，「这台机器签不了」那句话属于计划里，和文件清单、证书并列。两个 Windows 实现：cmdlet 三格全做，signtool 只签并把另外两格的理由写出来（它 verify 时同样问信任库，于是它的判决把两个问题混在一起；它的报告也是写给人读的）。auto 按优先级挑第一个满足 needs 的，都不满足时返回做得最多的那个并把缺口说清。上层真的不看是谁了：sign_file 里原先那个 if backend == 的分叉没有了，一次调用形状 path, thumbprint, authority。这一条顺带修掉一个真缺陷：签完之后那句 windows_verdict 原本是无条件调用，在没有 PowerShell 的机器上会在文件已经签好之后抛异常——一次成功的签名报告成崩溃。现在它是一个字段，verdict_absent，写着为什么没有答案。一个安全上的取舍要记着：sign_file 要求 SIGN 与 READ 两格，因为「一个文件不签第二次」全靠读得回文件自己带的签名；能签不能读的后端被拒绝，理由说清，因为签下去会追加第二个签名。自测第 59 项验这几件事：真机上三格全做；signtool 拒绝读且给理由；只签不能读被拒且文件哈希不变；只签能读不能问时真签一个文件，verdict 是 None、verdict_absent 是那句理由；一个都不行时 execute 在 notes 里说一次而不是逐文件报错。边界：另一个平台上的实现还没写——这一条给出的是契约与两个 Windows 实现，加一个「什么都没有」的后端。真在非 Windows 上签 PE 要自己写证书表与 CMS，那是 c-kernel 那一层的活；portable-verify 是另一半。",
       "touches": [
+        "onlysign/engine/backend.py",
         "onlysign/engine/ps.py",
         "onlysign/engine/signer.py",
-        "onlysign/engine/certs.py"
+        "onlysign/engine/workflow.py",
+        "onlysign/cli.py",
+        "onlysign/selftest.py"
       ],
-      "verifiedBy": []
+      "verifiedBy": [
+        "onlysign/selftest.py"
+      ]
     },
     {
       "id": "detached-signing",

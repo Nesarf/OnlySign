@@ -27,6 +27,7 @@ from . import notice
 from . import phrases
 from .notice import text as notice_text
 from .engine import audit, bootmark, certs, discover, gate, ledger, pe, signer, trust, workflow
+from .engine import backend as backends
 
 
 def _print_certificates() -> int:
@@ -328,8 +329,10 @@ def build_parser() -> argparse.ArgumentParser:
     sign.add_argument("--ledger", default="", help="where the record is kept")
     sign.add_argument("--output", default="", help="copy signed artifacts here as well")
     sign.add_argument("--trust", default=workflow.TRUST_NONE, choices=workflow.TRUST_CHOICES)
-    sign.add_argument("--backend", default=signer.BACKEND_POWERSHELL,
-                      choices=(signer.BACKEND_POWERSHELL, signer.BACKEND_SIGNTOOL))
+    sign.add_argument("--backend", default=backends.AUTO,
+                      choices=(backends.AUTO,) + tuple(backends.known()),
+                      help="which tool signs; auto takes the first one on this machine that can sign "
+                           "and can also read a signature back")
     sign.add_argument("--force", action="store_true", help="sign a file that is already signed")
     sign.add_argument("--allow-untimestamped", action="store_true",
                       help="accept a signature that stops verifying when the certificate expires")
