@@ -1428,6 +1428,43 @@ def main() -> int:
     check("the signing template is written in one place",
           the_signing_template_is_written_in_one_place)
 
+    def both_toolchains_agree_on_what_a_digest_and_a_signature_are():
+        # The template is copied rather than shared, so the copies can drift. This is the second half
+        # of that check -- the first half being the subject the two make signatures with -- and it
+        # covers the two things whose drift would make a release impossible to verify.
+        #
+        # The digest: a downloader compares one toolchain's number against the other's, so the same
+        # bytes have to produce the same hex. That is checkable here because both sides have a
+        # sha256 implementation and neither needs the network to run it.
+        #
+        # The signature: a signature means what the platform says it means, so both sides have to
+        # reach the SDK's signer with the same hash algorithm rather than each deciding for itself.
+        # They do not have to pick the same default -- the engine prefers the Windows cmdlet and the
+        # other toolchain prefers signtool, and both are correct -- but the signtool path has to be
+        # asking for SHA256 on both, because that is the part a verifier reads back.
+        #
+        # What this cannot check is whether either one is *right*. That is what the behaviour
+        # vectors and the real-package runs are for. This asks only that they have not diverged.
+        target = scratch / "cross-toolchain.bin"
+        target.write_bytes(bytes(range(256)) * 16)
+        mine = ledger.hash_file(target).upper()
+        theirs = str(ps.one("(Get-FileHash -LiteralPath " + ps.literal(str(target)) +
+                            " -Algorithm SHA256).Hash")).upper()
+        same(theirs, mine, "the digest the two toolchains compute for the same bytes")
+
+        second = (ROOT / "smyt" / "smyt-sign.ps1").read_text(encoding="utf-8")
+        first = (ROOT / "onlysign" / "engine" / "signer.py").read_text(encoding="utf-8")
+        for label, text in (("smyt/smyt-sign.ps1", second), ("onlysign/engine/signer.py", first)):
+            truthy("SHA256" in text,
+                   f"{label} names no SHA256, so the two can be signing with different algorithms")
+        truthy("/fd" in second,
+               "the second toolchain passes no hash algorithm to the SDK signer")
+        truthy('"/fd"' in first,
+               "the engine's signtool backend passes no hash algorithm to the SDK signer")
+
+    check("both toolchains agree on what a digest and a signature are",
+          both_toolchains_agree_on_what_a_digest_and_a_signature_are)
+
     def the_readme_describes_this_repository_truthfully():
         # A page that describes the code is part of the code's surface, and every claim on it has gone
         # stale at least once: the count said 52 while 53 ran, and a topic on the repository page named a
