@@ -43,6 +43,37 @@ The last one is the important one, and it is why `tests/` exists. A second imple
 merely works is a second implementation that will drift; the vectors are there so that drifting is
 a failing check rather than a discovery made later, on a machine nobody can debug.
 
+## What is here now
+
+```
+kernel/kernel.h     the whole interface: a stream, four field readers, and the verbs
+kernel/sha256.c     the digest, from FIPS 180-4
+kernel/stream.c     bounded reads and the two little-endian readers
+kernel/pe.c         what a file is, where its signature lives, what removing it amounts to
+kernel/container.c  the signature stream inside a compound file
+cli.c               the file-path wrapper: open, seek, print one line
+```
+
+Built with `-std=c89 -pedantic -Wall -Wextra -Werror`, which is the rules section above turned into
+a command. 31,744 bytes stripped; 1,178 lines of C.
+
+All six verbs answer, and all 23 cases in `tests/vectors.json` agree with the Python engine byte for
+byte -- `cd c && make check`. Two facts about that agreement are worth stating plainly, because a
+green line hides both:
+
+**The vectors establish agreement, never correctness.** A case whose `expect_from` is `engine` was
+recorded from the Python side, so a shared mistake would agree with itself. Most of these cases are
+`generator` or `spec` and do not have that weakness; the ones that do say so in the file.
+
+**The kernel decides, the wrapper acts.** Removing a signature means writing, and this layer only
+reads. `os_plan_strip` returns what removing it would amount to -- truncate, clear one entry, or
+refuse -- and `cli.c` carries the plan out. A device with no filesystem can implement the first half
+and skip the second.
+
+`detached` from the list above is the one thing described there and not built here: the manifest and
+signature form for formats with nowhere to sign belongs to the `detached-signing` goal, and writing
+it before that goal has decided its shape would be guessing.
+
 ## Where the entry point goes
 
 `stub/` holds one entry stub per target architecture: the only assembly in this repository, and the
