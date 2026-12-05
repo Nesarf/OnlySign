@@ -246,3 +246,51 @@ class CompoundFile:
             mini = size < self.mini_cutoff
             return self._read_chain(start, size, mini=mini)
         return None
+
+
+def clear_signature_stream(data: bytearray) -> bool:
+    """Clear a compound file's signature stream in place, and say whether there was one.
+
+    Removing an MSI's signature is not the operation its name suggests, and that is the whole reason
+    this exists. A PE signature is a table appended after everything else, so removing it means
+    truncating: the file gets shorter and the bytes before it are untouched. An MSI keeps its
+    signature *inside*, as one stream among many, so there is nothing to truncate -- what makes it a
+    signature is its entry in the package's own directory.
+
+    So this clears the entry rather than the bytes. The starting sector becomes "no more sectors"
+    and the length becomes zero, which is how the format states that a stream holds nothing. The
+    bytes stay where they were and no reader will reach them again, because every reader finds a
+    stream through its entry. That costs the file no arithmetic that could be wrong about where
+    something ends, which is exactly what truncating an outer file always risks.
+
+    What this deliberately does not do: rebuild the directory tree, or release the sectors into the
+    allocation table. Both are possible and neither is needed for the question being asked -- can
+    this package be signed again -- and both would rewrite more of a file this tool did not write.
+    A caller who wants the space back should rebuild the package, not edit it.
+    """
+    try:
+        parsed = CompoundFile(bytes(data))
+    except NotAContainer:
+        return False
+    declared = min(parsed.directory_sector_count, parsed.total_sectors)
+    step = 0
+    for sector_index in parsed._chain(parsed.directory_start):
+        if declared and step >= declared:
+            break
+        base = (sector_index + 1) * parsed.sector_size
+        for offset in range(0, parsed.sector_size - DIRECTORY_ENTRY_SIZE + 1, DIRECTORY_ENTRY_SIZE):
+            at = base + offset
+            if at + DIRECTORY_ENTRY_SIZE > len(data):
+                break
+            name_length = struct.unpack_from("<H", data, at + 64)[0]
+            object_type = data[at + 66]
+            if object_type not in (1, 2, 5) or not 2 <= name_length <= NAME_BYTES:
+                continue
+            name = bytes(data[at:at + name_length - 2]).decode("utf-16-le", "replace")
+            if name != MSI_SIGNATURE_STREAM:
+                continue
+            struct.pack_into("<I", data, at + 116, SECTOR_END)
+            struct.pack_into("<Q", data, at + 120, 0)
+            return True
+        step += 1
+    return False

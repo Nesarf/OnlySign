@@ -109,6 +109,11 @@ class SignResult:
     # Worth carrying on the result rather than only in a log line: it means the bytes that were signed are
     # not the bytes the caller handed over, and a caller reporting a hash should know that.
     repaired: bool = False
+    # Set when an old signature was removed so that a new one could be made. The record needs this
+    # field: without it, "sha256_unsigned" reads as "the file as it arrived", and after an overwrite
+    # the file as it arrived carried somebody else's signature.
+    overwrote: bool = False
+    peeled: str = ""
 
     def to_record(self, *, note: str = "", signer: str = "") -> dict[str, Any]:
         """The ledger record for this signing, in the shape the existing toolchain writes."""
@@ -125,6 +130,7 @@ class SignResult:
             "timestamped": signature.timestamped,
             "tsa": self.timestamp_authority,
             "backend": self.backend,
+            "overwrote": self.overwrote,
             "note": note,
         }
 
@@ -275,6 +281,43 @@ def carries_own_signature(path: str | os.PathLike[str]) -> bool:
     return own_signature(path).present
 
 
+def peel_signature(path: str | os.PathLike[str], kind: str) -> tuple[bool, str]:
+    """Remove an embedded signature, whatever the format keeps it in.
+
+    Two formats, two operations, and the difference is the reason an MSI could not be signed twice
+    while a PE could. A PE signature is a table appended after everything else, so removing it
+    truncates: the file gets shorter and the bytes before the table are untouched. An MSI signature
+    is a stream inside a compound file, so there is nothing to truncate -- what makes it a signature
+    is its entry in the package's own directory, and clearing that entry is the whole removal.
+
+    Returns whether a signature was removed, and a line saying what was done, so that a caller
+    recording the signing can say what the "before" bytes were. A format whose signature lives
+    somewhere this tool cannot reach reports that rather than reporting success.
+    """
+    if kind == pe.KIND_PE:
+        try:
+            removed = pe.strip_signature(path)
+        except ValueError as exc:
+            return False, str(exc)
+        if removed == 0:
+            # The entry was cleared rather than a table truncated, which is the repair path: no
+            # bytes dropped, so there is no offset that could have been wrong about where data ends.
+            return True, "the certificate table entry was cleared and no bytes were dropped"
+        return True, f"{removed} byte(s) removed from the end of the file"
+    if kind == pe.KIND_MSI:
+        from . import container
+        with open(path, "r+b") as handle:
+            data = bytearray(handle.read())
+            if not container.clear_signature_stream(data):
+                return False, ("the package's directory holds no signature stream, so there is "
+                               "nothing whose removal could be reported")
+            handle.seek(0)
+            handle.write(bytes(data))
+            handle.truncate()
+        return True, "the signature stream's directory entry was cleared"
+    return False, f"{pe.describe(kind)} keeps its signature where this tool cannot reach it"
+
+
 # --- the two backends --------------------------------------------------------- #
 
 def find_signtool() -> str | None:
@@ -378,12 +421,27 @@ def sign_file(path: str | os.PathLike[str], *, thumbprint: str,
         return result
 
     existing = own_signature(path)
-    if existing.present and not force:
-        result.skipped = (f"already carries a signature from {existing.subject}; signing again would "
-                          f"append a second one and make the record of this signing describe the "
-                          f"previous signature's output")
-        result.signature = existing
-        return result
+    if existing.present:
+        if not force:
+            result.skipped = (f"already carries a signature from {existing.subject}; signing again "
+                              f"would append a second one and make the record of this signing "
+                              f"describe the previous signature's output. --force peels the old one "
+                              f"off and signs the result instead")
+            result.signature = existing
+            return result
+        # Overwrite: peel the old signature off before anything is measured, so the record's "before
+        # signing" hash describes the bytes that are about to be signed rather than the output of the
+        # last signing. That conflict -- a record whose own field starts lying the second time -- is
+        # what the append-only rule was protecting, and removing the old signature first dissolves it
+        # instead of overriding it.
+        peeled, detail = peel_signature(path, result.kind)
+        if not peeled:
+            result.error = (f"this file already carries a signature and it could not be removed: "
+                            f"{detail}")
+            result.signature = existing
+            return result
+        result.overwrote = True
+        result.peeled = detail
 
     result.before_hash = ledger.hash_file(path)
     original = pe.capture_state(path)

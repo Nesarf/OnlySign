@@ -904,6 +904,57 @@ def main() -> int:
     check("a directory chain that loops is refused", container_does_not_follow_a_chain_that_loops)
     check("something that is not a container is refused", container_refuses_what_is_not_one)
 
+    def overwriting_peels_the_signature_off_first():
+        # The rule that used to be absolute: a file is never signed twice, because an appended
+        # signature makes the record's "before signing" hash describe the previous signature's
+        # output -- and that field is the one that says what the build was. Overwriting is allowed
+        # now, and what makes it sound is that the old signature is removed before anything is
+        # measured. This check is the removal itself, which is the half that needs neither a
+        # certificate nor an authority.
+        #
+        # The two formats peel differently and that difference is the point: a PE signature is a
+        # table appended after everything else, so removing it shortens the file; an MSI signature is
+        # a stream inside a compound file, so removing it clears a directory entry and the length of
+        # the file does not change at all.
+        signed = scratch / "peel-me.exe"
+        shutil.copy2(sample_source(args.sample), signed)
+        truthy(signer.carries_own_signature(signed), "the sample carries no signature to peel")
+        size_before = os.path.getsize(signed)
+        peeled, detail = signer.peel_signature(signed, pe.KIND_PE)
+        truthy(peeled, f"the PE's signature was not removed: {detail}")
+        falsy(signer.carries_own_signature(signed),
+              "the file still reports a signature after its signature was peeled")
+        truthy(os.path.getsize(signed) < size_before,
+               "peeling a PE has to shorten it -- its signature sits after everything else")
+
+        # A package, built here rather than found, so what is peeled is known byte for byte.
+        package = scratch / "peel-me.msi"
+        payload = bytes(range(256)) * 16
+        package.write_bytes(_tiny_cfb(payload))
+        before_cfb = container.CompoundFile(package.read_bytes())
+        truthy(before_cfb.stream(container.MSI_SIGNATURE_STREAM) is not None,
+               "the fixture does not carry a signature stream to peel")
+        size_before = os.path.getsize(package)
+        peeled, detail = signer.peel_signature(package, pe.KIND_MSI)
+        truthy(peeled, f"the package's signature was not removed: {detail}")
+        same(os.path.getsize(package), size_before,
+             "clearing a package's signature stream drops no bytes -- there is no table to truncate")
+        after_cfb = container.CompoundFile(package.read_bytes())
+        same(after_cfb.stream(container.MSI_SIGNATURE_STREAM), None,
+             "the signature stream after its entry was cleared")
+        same(len(after_cfb.directory()), len(before_cfb.directory()),
+             "directory entries after clearing -- the entry stays, it just names nothing now")
+
+        # And a format whose signature this tool cannot reach says so instead of reporting success.
+        cabinet = scratch / "peel-me.cab"
+        cabinet.write_bytes(b"MSCF" + bytes(700))
+        peeled, detail = signer.peel_signature(cabinet, pe.KIND_CAB)
+        falsy(peeled, f"a cabinet was reported as peeled: {detail}")
+        truthy("cannot reach" in detail, f"the refusal does not say why: {detail!r}")
+
+    check("overwriting peels the old signature off before signing",
+          overwriting_peels_the_signature_off_first)
+
     # --- a mark in the one place every PC can read ---------------------------- #
     print()
     print("a mark in a boot sector")
