@@ -955,6 +955,50 @@ def main() -> int:
     check("overwriting peels the old signature off before signing",
           overwriting_peels_the_signature_off_first)
 
+    def the_ranges_are_the_bytes_the_format_path_produces():
+        # Describing a signature as ranges is worth having only if those ranges name the same bytes
+        # the format path reads, so this compares the two rather than trusting either one.
+        #
+        # The assertion that carries the design is the range count. A PE's signature is one range at
+        # the end of the file; a package's is several ranges inside it, because it is a stream laid
+        # out in sectors. A layer that assumed one range would work on every PE and on no package,
+        # which is exactly the shape of mistake this abstraction exists to keep out -- and it is
+        # invisible from a PE alone, which is why both are asked here.
+        from onlysign.engine import slot as slot_module
+
+        signed_pe = scratch / "slot-pe.exe"
+        shutil.copy2(sample_source(args.sample), signed_pe)
+        found = slot_module.locate(signed_pe)
+        truthy(found is not None, "a signed PE has no slot")
+        same(len(found.payload), 1, "the number of ranges a PE's signature occupies")
+        truthy(found.appended, "a PE's signature is appended, so removing it truncates the file")
+        same(slot_module.read(signed_pe, found), pe.signature_blob(signed_pe),
+             "the bytes the ranges name against the bytes the format path reads")
+
+        package = scratch / "slot-msi.bin"
+        package.write_bytes(_tiny_cfb(bytes(range(256)) * 16))
+        found = slot_module.locate(package)
+        truthy(found is not None, "a package carrying a signature has no slot")
+        truthy(len(found.payload) > 1,
+               f"a package's signature came back as {len(found.payload)} range(s); it is a stream of "
+               f"sectors, so it has to be several -- one range would mean the description had lost "
+               f"something a caller needs")
+        falsy(found.appended, "a package's signature is inside, so removing it drops no bytes")
+        expected = container.CompoundFile(package.read_bytes()).stream(container.MSI_SIGNATURE_STREAM)
+        same(slot_module.read(package, found), expected,
+             "the bytes the ranges name against the bytes the container reads")
+
+        # Clearing through the ranges has to be the same operation as peeling, size and all.
+        size_before = package.stat().st_size
+        truthy(slot_module.clear(package, found), "the ranges would not clear the signature")
+        same(package.stat().st_size, size_before, "clearing a package's signature by ranges dropped bytes")
+        same(slot_module.locate(package), None, "the package still reports a slot after clearing it")
+        same(container.CompoundFile(package.read_bytes()).stream(container.MSI_SIGNATURE_STREAM), None,
+             "the package still carries a signature stream after clearing it")
+
+    check("the ranges name the bytes the format path produces",
+          the_ranges_are_the_bytes_the_format_path_produces)
+
     # --- a mark in the one place every PC can read ---------------------------- #
     print()
     print("a mark in a boot sector")

@@ -247,6 +247,64 @@ class CompoundFile:
             return self._read_chain(start, size, mini=mini)
         return None
 
+    def stream_sectors(self, wanted: str) -> list[int] | None:
+        """The sectors holding one stream, in order, or None when this file has no such stream.
+
+        A caller that wants to describe a stream as byte ranges needs this rather than `stream`:
+        the bytes are contiguous only within a sector, and the chain is what says which sectors
+        they are. Ranges are then `(sector + 1) * sector_size` for each of these.
+
+        A stream small enough to live in the mini stream is refused rather than answered wrongly.
+        Its bytes live inside the root stream, so the sectors would be ranges inside another
+        stream's data and not ranges inside the file -- which is what a caller reading this file
+        by offset needs, and a plausible-looking list of the wrong ones would be worse than none.
+        """
+        for name, start, size in self.directory():
+            if name != wanted or size == 0:
+                continue
+            size = self._plausible(size)
+            if size == 0:
+                continue
+            if size < self.mini_cutoff:
+                raise NotAContainer(
+                    f"the stream named {wanted!r} is {size} bytes, small enough to live in the mini "
+                    f"stream, so its sectors are not this file's sectors")
+            return list(self._chain(start))
+        return None
+
+
+def signature_entry_offset(data: bytes | bytearray) -> int | None:
+    """Where the directory entry for the signature stream sits, or None when there is none.
+
+    A directory entry is 128 bytes, and the two fields that matter for a signature are the starting
+    sector at +116 and the stream length at +120. Both are named here rather than returned, so a
+    caller that only wants to know whether a package carries a signature pays for the walk and not
+    for the interpretation.
+    """
+    try:
+        parsed = CompoundFile(bytes(data))
+    except NotAContainer:
+        return None
+    declared = min(parsed.directory_sector_count, parsed.total_sectors)
+    step = 0
+    for sector_index in parsed._chain(parsed.directory_start):
+        if declared and step >= declared:
+            break
+        base = (sector_index + 1) * parsed.sector_size
+        for offset in range(0, parsed.sector_size - DIRECTORY_ENTRY_SIZE + 1, DIRECTORY_ENTRY_SIZE):
+            at = base + offset
+            if at + DIRECTORY_ENTRY_SIZE > len(data):
+                break
+            name_length = struct.unpack_from("<H", data, at + 64)[0]
+            object_type = data[at + 66]
+            if object_type not in (1, 2, 5) or not 2 <= name_length <= NAME_BYTES:
+                continue
+            name = bytes(data[at:at + name_length - 2]).decode("utf-16-le", "replace")
+            if name == MSI_SIGNATURE_STREAM:
+                return at
+        step += 1
+    return None
+
 
 def clear_signature_stream(data: bytearray) -> bool:
     """Clear a compound file's signature stream in place, and say whether there was one.
@@ -268,29 +326,9 @@ def clear_signature_stream(data: bytearray) -> bool:
     this package be signed again -- and both would rewrite more of a file this tool did not write.
     A caller who wants the space back should rebuild the package, not edit it.
     """
-    try:
-        parsed = CompoundFile(bytes(data))
-    except NotAContainer:
+    at = signature_entry_offset(data)
+    if at is None:
         return False
-    declared = min(parsed.directory_sector_count, parsed.total_sectors)
-    step = 0
-    for sector_index in parsed._chain(parsed.directory_start):
-        if declared and step >= declared:
-            break
-        base = (sector_index + 1) * parsed.sector_size
-        for offset in range(0, parsed.sector_size - DIRECTORY_ENTRY_SIZE + 1, DIRECTORY_ENTRY_SIZE):
-            at = base + offset
-            if at + DIRECTORY_ENTRY_SIZE > len(data):
-                break
-            name_length = struct.unpack_from("<H", data, at + 64)[0]
-            object_type = data[at + 66]
-            if object_type not in (1, 2, 5) or not 2 <= name_length <= NAME_BYTES:
-                continue
-            name = bytes(data[at:at + name_length - 2]).decode("utf-16-le", "replace")
-            if name != MSI_SIGNATURE_STREAM:
-                continue
-            struct.pack_into("<I", data, at + 116, SECTOR_END)
-            struct.pack_into("<Q", data, at + 120, 0)
-            return True
-        step += 1
-    return False
+    struct.pack_into("<I", data, at + 116, SECTOR_END)
+    struct.pack_into("<Q", data, at + 120, 0)
+    return True
