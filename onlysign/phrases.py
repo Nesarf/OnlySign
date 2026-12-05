@@ -107,10 +107,10 @@ PHRASES: dict[str, dict[str, str]] = {
     #
     #   en  the game's own line, in the shorter of the two forms the wikis record
     #   zh  the operator's wording, which is also how the line circulates
-    #   ja  a rendering; not checked against the Japanese release
+    #   ja  the English line: no Japanese release text was found to quote
     "nothing_signed": {"en": "Heh heh... I'll survive, I swear it.",
                        "zh": "嘻嘻，我一定要活下去......",
-                       "ja": "ふふふ、私は生き残らなければ……"},
+                       "ja": "Heh heh... I'll survive, I swear it."},
     "answered_cli": {"en": "   [answered on the command line]", "zh": "   [已在命令行上作答]",
                      "ja": "   [命令行で答えました]"},
     "answer_again": {"en": "Please answer Y or N.", "zh": "请回答 Y 或 N。",
