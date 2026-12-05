@@ -223,6 +223,40 @@ static int verb_container_stream(os_stream *s)
     return OS_EXIT_OK;
 }
 
+static int verb_manifest_line(void)
+{
+    char line[1024];
+    os_manifest_line parsed;
+    size_t got;
+
+    /* One line from the standard input, for the same reason `sha256` reads there: the harness pipes
+     * bytes in, and a device with no filesystem is handed a buffer rather than a path. 1024 is a
+     * declared limit on the line, not on what the format can express -- the format says nothing
+     * about how long a name may be, and this layer states its bounds instead of allocating its way
+     * around them. */
+    got = fread(line, 1, sizeof line, stdin);
+    if (ferror(stdin)) {
+        fprintf(stderr, "cannot read the standard input\n");
+        return OS_EXIT_FAILED;
+    }
+    /* Anything left over means the line was longer than the buffer. Parsing the prefix would be
+     * answering about a line that was handed in and then shortened, which is the one thing a check
+     * of a format must never do. */
+    if (fgetc(stdin) != EOF) {
+        printf("valid=no\n");
+        return OS_EXIT_OK;
+    }
+    if (os_manifest_parse(line, (unsigned long)got, &parsed) != OS_OK) {
+        printf("valid=no\n");
+        return OS_EXIT_OK;
+    }
+    /* The name is printed by length, not as a string: it points into the buffer and is not
+     * terminated there, because terminating it would mean writing into what the caller handed in. */
+    printf("valid=yes digest=%s name=%.*s\n", parsed.hex,
+           (int)parsed.name_length, parsed.name);
+    return OS_EXIT_OK;
+}
+
 /* --- the entry point ------------------------------------------------------------------------- */
 
 static void usage(void)
@@ -238,7 +272,12 @@ static void usage(void)
             "  onlysign-c signable          <file>               > yes | no\n"
             "  onlysign-c certificate_table <file>               > \"1024 72\" | none\n"
             "  onlysign-c strip             <file>    > result=removed|refused ...\n"
-            "  onlysign-c container_stream  <file>    > sector=512 stream=4096\n"
+            "  onlysign-c container_stream  <file>    > sector=512 stream=4096\n");
+    /* A second call rather than one longer literal: ISO C90 requires a compiler to accept
+     * strings up to 509 characters, and this whole message no longer fits in one. The rule is
+     * the one the comment above records; the compiler is what noticed it being broken. */
+    fprintf(stderr,
+            "  onlysign-c manifest_line                 < bytes   > valid=yes digest=... name=...\n"
             "\n");
     fprintf(stderr,
             "The kernel behind this wrapper takes no path (see c/kernel/kernel.h);\n"
@@ -262,6 +301,11 @@ int main(int argc, char **argv)
 
     if (strcmp(verb, "sha256") == 0) {
         return verb_sha256();
+    }
+    /* Reads its bytes from the standard input like `sha256`, so it is answered before the block
+     * below starts insisting on a path. */
+    if (strcmp(verb, "manifest_line") == 0) {
+        return verb_manifest_line();
     }
     if (strcmp(verb, "identify") != 0 && strcmp(verb, "signable") != 0
         && strcmp(verb, "certificate_table") != 0 && strcmp(verb, "strip") != 0

@@ -25,14 +25,21 @@ endif
 CFLAGS  ?= -std=c89 -pedantic -Wall -Wextra -Werror -O2
 OUT     ?= ../build/onlysign-c
 
-SOURCES  = cli.c kernel/sha256.c kernel/stream.c kernel/pe.c kernel/container.c
+SOURCES  = cli.c kernel/sha256.c kernel/stream.c kernel/pe.c kernel/container.c \
+           kernel/manifest.c
 HEADERS  = kernel/kernel.h
+
+# A Windows compiler appends .exe to whatever name it was given, so the binary `check` looks for is
+# whichever of the two names actually exists. Expanded in the recipe rather than here, because the
+# first build is what creates it. Without this, `make check` on this machine searched for a file
+# nothing produces and reported a missing kernel for the kernel it had just built.
+KERNEL_BIN ?= $(firstword $(wildcard $(OUT) $(OUT).exe))
 
 $(OUT): $(SOURCES) $(HEADERS)
 	$(CC) $(CFLAGS) -o $(OUT) $(SOURCES)
 
 check: $(OUT)
-	python ../tests/run-vectors.py --kernel $(OUT)
+	python ../tests/run-vectors.py --kernel $(KERNEL_BIN)
 
 pier:
 	nasm -f win64 stub/win64-call.asm -o ../build/win64-call.obj

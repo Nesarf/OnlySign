@@ -183,6 +183,104 @@
       "expect": { "sector_size": 512, "stream_size": 4096 },
       "expect_from": "generator",
       "note": "The directory entry claims 2^62 bytes. The answer must come from the allocation chain, which holds 4096, and must not follow the claim. This is the case that caught the fixture builder's own off-by-one."
-    }
+    },
+  {
+    "id": "manifest.line",
+    "op": "manifest_line",
+    "input_hex": "386564336636616436383562393539656164373032323531386531616637366364383136663865386563376363646461316564343031386538663232323366382020612e62696e0a",
+    "expect": {
+      "valid": true,
+      "digest": "8ED3F6AD685B959EAD7022518E1AF76CD816F8E8EC7CCDDA1ED4018E8F2223F8",
+      "name": "a.bin"
+    },
+    "expect_from": "spec",
+    "note": "One line of the format `sha256sum` reads: 64 lowercase hex characters, two spaces, a name, then the line feed a text file has."
+  },
+  {
+    "id": "manifest.no-newline",
+    "op": "manifest_line",
+    "input_hex": "386564336636616436383562393539656164373032323531386531616637366364383136663865386563376363646461316564343031386538663232323366382020612e62696e",
+    "expect": {
+      "valid": true,
+      "digest": "8ED3F6AD685B959EAD7022518E1AF76CD816F8E8EC7CCDDA1ED4018E8F2223F8",
+      "name": "a.bin"
+    },
+    "expect_from": "spec",
+    "note": "The same line with no terminator at all, which is what the last line of a list without a final newline is. The format does not require one."
+  },
+  {
+    "id": "manifest.crlf",
+    "op": "manifest_line",
+    "input_hex": "386564336636616436383562393539656164373032323531386531616637366364383136663865386563376363646461316564343031386538663232323366382020612e62696e0d0a",
+    "expect": {
+      "valid": true,
+      "digest": "8ED3F6AD685B959EAD7022518E1AF76CD816F8E8EC7CCDDA1ED4018E8F2223F8",
+      "name": "a.bin"
+    },
+    "expect_from": "spec",
+    "note": "A list written on Windows. The carriage return is a terminator and not part of the name -- leaving it on would make the two implementations disagree about a valid file, and the name with a stray byte on the end is what a verifier would then fail to open."
+  },
+  {
+    "id": "manifest.name-with-spaces",
+    "op": "manifest_line",
+    "input_hex": "3865643366366164363835623935396561643730323235313865316166373663643831366638653865633763636464613165643430313865386632323233663820206120622e7478740a",
+    "expect": {
+      "valid": true,
+      "digest": "8ED3F6AD685B959EAD7022518E1AF76CD816F8E8EC7CCDDA1ED4018E8F2223F8",
+      "name": "a b.txt"
+    },
+    "expect_from": "spec",
+    "note": "A name may hold a single space. Only a run of two is a separator, and the name is everything after the first such run."
+  },
+  {
+    "id": "manifest.one-space",
+    "op": "manifest_line",
+    "input_hex": "3865643366366164363835623935396561643730323235313865316166373663643831366638653865633763636464613165643430313865386632323233663820612e62696e0a",
+    "expect": {
+      "valid": false
+    },
+    "expect_from": "spec",
+    "note": "One space is not the separator. The format uses two, so this line has one field and no name, and a reader that accepted it would report a file it never looked for."
+  },
+  {
+    "id": "manifest.uppercase",
+    "op": "manifest_line",
+    "input_hex": "384544334636414436383542393539454144373032323531384531414637364344383136463845384543374343444441314544343031384538463232323346382020612e62696e0a",
+    "expect": {
+      "valid": false
+    },
+    "expect_from": "spec",
+    "note": "Uppercase hex is the same digest and not the same file: the format is lowercase, and the ledger writes uppercase for people to scan -- two spellings of one value is how a comparison ends up comparing text instead of digests."
+  },
+  {
+    "id": "manifest.short",
+    "op": "manifest_line",
+    "input_hex": "3865643366366164363835623935396561643730323235313865316166373663643831366638653865633763636464613165643430313865386632323233662020612e62696e0a",
+    "expect": {
+      "valid": false
+    },
+    "expect_from": "spec",
+    "note": "63 characters is not a digest. A length check that is off by one here would decode the name with the wrong split and still report a valid line."
+  },
+  {
+    "id": "manifest.two-separators",
+    "op": "manifest_line",
+    "input_hex": "386564336636616436383562393539656164373032323531386531616637366364383136663865386563376363646461316564343031386538663232323366382020612020620a",
+    "expect": {
+      "valid": false
+    },
+    "expect_from": "spec",
+    "note": "Two separators split the line into three fields. This is the case a parser that stops at the first pair accepts and `str.split(\"  \")` refuses -- the disagreement this vector exists to make impossible."
+  },
+  {
+    "id": "manifest.empty",
+    "op": "manifest_line",
+    "input_hex": "0a",
+    "expect": {
+      "valid": false
+    },
+    "expect_from": "spec",
+    "note": "A blank line is not a line of any format. It is here because it is the input a reader who starts scanning an empty file by hand is most likely to hand in."
+  }
   ]
 }

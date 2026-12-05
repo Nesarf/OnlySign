@@ -51,14 +51,16 @@ kernel/sha256.c     the digest, from FIPS 180-4
 kernel/stream.c     bounded reads and the two little-endian readers
 kernel/pe.c         what a file is, where its signature lives, what removing it amounts to
 kernel/container.c  the signature stream inside a compound file
+kernel/manifest.c   one line of a digest list: its format, and one comparison of two digests
 cli.c               the file-path wrapper: open, seek, print one line
 ```
 
 Built with `-std=c89 -pedantic -Wall -Wextra -Werror`, which is the rules section above turned into
-a command. 31,744 bytes stripped; 1,178 lines of C.
+a command. 33,294 bytes stripped; 1,366 lines of C in `cli.c` and `kernel/` -- `stub/pier-check.c`
+adds 70 more for the entry-stub driver.
 
-All six verbs answer, and all 23 cases in `tests/vectors.json` agree with the Python engine byte for
-byte -- `cd c && make check`. Two facts about that agreement are worth stating plainly, because a
+All seven verbs answer, and all 32 cases in `tests/vectors.json` agree with the Python engine byte
+for byte -- `cd c && make check`. Two facts about that agreement are worth stating plainly, because a
 green line hides both:
 
 **The vectors establish agreement, never correctness.** A case whose `expect_from` is `engine` was
@@ -70,9 +72,14 @@ reads. `os_plan_strip` returns what removing it would amount to -- truncate, cle
 refuse -- and `cli.c` carries the plan out. A device with no filesystem can implement the first half
 and skip the second.
 
-`detached` from the list above is the one thing described there and not built here: the manifest and
-signature form for formats with nowhere to sign belongs to the `detached-signing` goal, and writing
-it before that goal has decided its shape would be guessing.
+`detached` from the list above is here in the half this layer can hold, and the other half is out
+of reach for a reason rather than a schedule. The manifest -- one line of `64 lowercase hex, two
+spaces, a name` -- is `kernel/manifest.c`, and it is exactly the part that has to agree byte for
+byte with `onlysign/manifest.py`: which lines are the format, and whether a digest is a stream's.
+The signature over that list is PKCS#7, which needs RSA, and a machine counting memory in kilobytes
+cannot do that arithmetic -- a verifier that takes minutes per file is a verifier nobody runs. So
+the signing and the verifying of the list stay on the Python side, which is the same boundary
+`portable-verify` draws when it says the verifier can leave Windows and the signer cannot.
 
 ## Where the entry point goes
 

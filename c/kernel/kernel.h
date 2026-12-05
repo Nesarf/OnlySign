@@ -159,4 +159,30 @@ int os_plan_strip(os_stream *s, os_strip_plan *plan);
 int os_cfb_signature_stream(os_stream *s, unsigned long *sector_size,
                             unsigned long *stream_size, int *found);
 
+/* --- manifest -------------------------------------------------------------------------------- */
+
+/* One line of a digest list, the format a release signs when its artifacts have nowhere inside
+ * themselves to keep a signature. This is the half of that form which belongs in this layer; the
+ * other half is a PKCS#7 signature over the list, which needs RSA, and that arithmetic is out of
+ * reach for the machines this layer is for. See kernel/manifest.c for why the split falls there.
+ *
+ * The name points into the caller's buffer rather than being copied, because a name is as long as
+ * it is and there is no allocator here. The buffer therefore has to outlive the struct. */
+typedef struct os_manifest_line {
+    char hex[OS_DIGEST_HEX];        /* the digest as the line spelled it, lowercase, terminated */
+    unsigned char digest[32];       /* the same value decoded, which is what a comparison uses */
+    const char *name;               /* inside the caller's buffer; not terminated here */
+    unsigned long name_length;      /* the name may not be, so its length carries the boundary */
+} os_manifest_line;
+
+/* OS_OK when `length` bytes are exactly one line of the format: 64 lowercase hex characters, two
+ * spaces, then a name. A trailing line feed or carriage return is accepted, because it is what a
+ * line taken from a file has and the Python reader removes it before looking. Anything else --
+ * an uppercase digest, a single space, a second separator, an empty line -- is OS_ERR_FORMAT. */
+int os_manifest_parse(const char *line, unsigned long length, os_manifest_line *out);
+
+/* Whether the digest this line names is the digest of the whole stream. OS_OK when it is,
+ * OS_ERR_FORMAT when it is not, OS_ERR_READ when the stream cannot answer. */
+int os_manifest_matches(os_stream *s, const os_manifest_line *line);
+
 #endif /* ONLYSIGN_KERNEL_H */

@@ -31,6 +31,7 @@ ROOT = HERE.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from onlysign import manifest as manifest_module  # noqa: E402
 from onlysign.engine import container, pe  # noqa: E402
 
 VECTORS = HERE / "vectors.json"
@@ -53,6 +54,19 @@ def measure_python(case: dict, scratch: Path) -> dict:
     if op == "sha256":
         data = bytes.fromhex(case.get("input_hex", ""))
         return {"digest": hashlib.sha256(data).hexdigest().upper()}
+
+    if op == "manifest_line":
+        # The whole file is handed to the reader, not just the line: the format is defined over the
+        # file, and a reader that split lines itself would be answering a different question.
+        raw = bytes.fromhex(case.get("input_hex", "")).decode("utf-8", "replace")
+        try:
+            rows = manifest_module.read(raw)
+        except ValueError:
+            return {"valid": False}
+        if len(rows) != 1:
+            return {"valid": False}
+        name, digest = rows[0]
+        return {"valid": True, "digest": digest.upper(), "name": name}
 
     fixture = FIXTURES / case["fixture"]
 
@@ -108,7 +122,8 @@ def measure_python(case: dict, scratch: Path) -> dict:
 # the kernel side
 # --------------------------------------------------------------------------- #
 
-KERNEL_OPS = {"sha256", "identify", "signable", "certificate_table", "strip", "container_stream"}
+KERNEL_OPS = {"sha256", "identify", "signable", "certificate_table", "strip", "container_stream",
+              "manifest_line"}
 
 
 def measure_kernel(case: dict, kernel: Path, scratch: Path) -> dict:
@@ -131,6 +146,27 @@ def measure_kernel(case: dict, kernel: Path, scratch: Path) -> dict:
             raise AssertionError(f"the kernel exited {completed.returncode}: "
                                  f"{completed.stderr.decode('utf-8', 'replace')[:200]}")
         return {"digest": line.upper()}
+
+    if op == "manifest_line":
+        payload = bytes.fromhex(case.get("input_hex", ""))
+        completed = subprocess.run([str(kernel), "manifest_line"], input=payload,
+                                   capture_output=True, timeout=120)
+        if completed.returncode != 0:
+            raise AssertionError(f"the kernel exited {completed.returncode}: "
+                                 f"{completed.stderr.decode('utf-8', 'replace')[:200]}")
+        out = completed.stdout.decode("utf-8", "replace").strip()
+        if not out.startswith("valid=yes"):
+            return {"valid": False}
+        # Three fields, split twice at most: the name is the rest of the line and may hold spaces,
+        # so splitting on every space would cut a name in half and then call the halves the answer.
+        parts = out.split(" ", 2)
+        if len(parts) != 3:
+            raise AssertionError(f"the kernel's line is not 'valid=yes digest=... name=...': {out!r}")
+        return {
+            "valid": True,
+            "digest": parts[1].split("=", 1)[1].upper(),
+            "name": parts[2].split("=", 1)[1],
+        }
 
     fixture = FIXTURES / case["fixture"]
     if op == "strip":

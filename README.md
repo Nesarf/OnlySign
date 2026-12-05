@@ -605,7 +605,7 @@ Built and checked at every level:
 | what | how it is checked |
 |---|---|
 | the engine | `python -m onlysign.selftest` -- 66 checks, in a scratch directory |
-| the C kernel | `cd c && make check` -- the same 23 behaviour vectors, asked of both implementations |
+| the C kernel | `cd c && make check` -- the same 32 behaviour vectors, asked of both implementations |
 | the entry stubs | `cd c && make pier` -- three stubs assembled, two linked and run, all three judged on shape |
 | the window | `python tools/gui_smoke.py` -- 15 checks that open it and press its buttons; `--offline` reports the one that signs as untested and runs the other fourteen |
 | both PowerShell editions | the same 66 checks under Windows PowerShell and under PowerShell 7 |
