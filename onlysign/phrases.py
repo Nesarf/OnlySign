@@ -110,7 +110,7 @@ PHRASES: dict[str, dict[str, str]] = {
     #   ja  the operator's rendering into Japanese
     "nothing_signed": {"en": "Heh heh... I'll survive, I swear it.",
                        "zh": "嘻嘻，我一定要活下去......",
-                       "ja": "私だけは、生き延びてやる……"},
+                       "ja": "ひ、ひひ…、私だけは、生き延びてやる。"},
     "answered_cli": {"en": "   [answered on the command line]", "zh": "   [已在命令行上作答]",
                      "ja": "   [命令行で答えました]"},
     "answer_again": {"en": "Please answer Y or N.", "zh": "请回答 Y 或 N。",
