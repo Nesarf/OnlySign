@@ -1,0 +1,188 @@
+{
+  "format": 1,
+  "about": "Behaviour vectors: the same questions asked of every implementation of this engine. A case is a fixture and an operation, plus what the operation must answer. The Python engine answers today; the C kernel will answer tomorrow, and the point of the file is that neither implementation owns the answer.",
+  "conventions": {
+    "fixture": "A file under tests/fixtures/, made by tests/make-fixtures.py.",
+    "input_hex": "For cases with no fixture: the input bytes, lowercase hex.",
+    "expect.from": "'spec' means the value comes from the format itself or a published test vector. 'generator' means the fixture builder computed it while writing the bytes. 'engine' means it was recorded from the Python engine and is therefore a claim about agreement rather than about correctness -- those cases catch drift between implementations, not a mistake both of them share."
+  },
+  "cases": [
+    {
+      "id": "sha256.empty",
+      "op": "sha256",
+      "input_hex": "",
+      "expect": { "digest": "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855" },
+      "expect_from": "spec",
+      "note": "FIPS 180-2 test vector, published."
+    },
+    {
+      "id": "sha256.abc",
+      "op": "sha256",
+      "input_hex": "616263",
+      "expect": { "digest": "BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD" },
+      "expect_from": "spec",
+      "note": "FIPS 180-2 test vector, published."
+    },
+    {
+      "id": "sha256.two-block",
+      "op": "sha256",
+      "input_hex": "6162636462636465636465666465666765666768666768696768696a68696a6b696a6b6c6a6b6c6d6b6c6d6e6c6d6e6f6d6e6f706e6f7071",
+      "expect": { "digest": "248D6A61D20638B8E5C026930C3E6039A33CE45964FF2167F6ECEDD419DB06C1" },
+      "expect_from": "spec",
+      "note": "FIPS 180-2 test vector, the 56-byte one that crosses a block boundary."
+    },
+
+    {
+      "id": "identify.pe32",
+      "op": "identify",
+      "fixture": "pe32-min.exe",
+      "expect": { "kind": "pe" },
+      "expect_from": "generator"
+    },
+    {
+      "id": "identify.pe64",
+      "op": "identify",
+      "fixture": "pe64-min.exe",
+      "expect": { "kind": "pe" },
+      "expect_from": "generator"
+    },
+    {
+      "id": "identify.pe32-signed",
+      "op": "identify",
+      "fixture": "pe32-signed.exe",
+      "expect": { "kind": "pe" },
+      "expect_from": "generator"
+    },
+    {
+      "id": "identify.cfb",
+      "op": "identify",
+      "fixture": "cfb-512.bin",
+      "expect": { "kind": "msi" },
+      "expect_from": "generator",
+      "note": "The compound-file magic is what an MSI is recognised by, so the same bytes are both."
+    },
+    {
+      "id": "identify.text",
+      "op": "identify",
+      "fixture": "notes.txt",
+      "expect": { "kind": "unknown" },
+      "expect_from": "generator"
+    },
+    {
+      "id": "signable.pe",
+      "op": "signable",
+      "fixture": "pe32-min.exe",
+      "expect": { "signable": true },
+      "expect_from": "spec"
+    },
+    {
+      "id": "signable.text",
+      "op": "signable",
+      "fixture": "notes.txt",
+      "expect": { "signable": false },
+      "expect_from": "spec"
+    },
+
+    {
+      "id": "cert-table.absent",
+      "op": "certificate_table",
+      "fixture": "pe32-min.exe",
+      "expect": { "offset": null, "size": null },
+      "expect_from": "generator"
+    },
+    {
+      "id": "cert-table.present",
+      "op": "certificate_table",
+      "fixture": "pe32-signed.exe",
+      "expect": { "offset": 1024, "size": 72 },
+      "expect_from": "generator",
+      "note": "The table starts at the first byte after the image, and its own header says 8 plus 64 payload bytes."
+    },
+    {
+      "id": "cert-table.stale-entry",
+      "op": "certificate_table",
+      "fixture": "pe32-stale-entry.exe",
+      "expect": { "offset": 512, "size": 4096 },
+      "expect_from": "generator",
+      "note": "The entry is readable; whether it names a table is a different question, answered by strip."
+    },
+    {
+      "id": "cert-table.moved-headers",
+      "op": "certificate_table",
+      "fixture": "pe32-moved-headers.exe",
+      "expect": { "offset": null, "size": null },
+      "expect_from": "generator",
+      "note": "Absent because the header block moved and the reader has to follow the DOS stub to find it. A reader that hard-codes 0x40 reads a different, wrong offset here."
+    },
+    {
+      "id": "cert-table.text",
+      "op": "certificate_table",
+      "fixture": "notes.txt",
+      "expect": { "offset": null, "size": null },
+      "expect_from": "generator"
+    },
+
+    {
+      "id": "strip.signed",
+      "op": "strip",
+      "fixture": "pe32-signed.exe",
+      "expect": { "result": "removed", "removed": 72, "size_after": 1024 },
+      "expect_from": "generator",
+      "note": "72 is 8 table-header bytes plus the 64-byte payload the fixture carries."
+    },
+    {
+      "id": "strip.unsigned",
+      "op": "strip",
+      "fixture": "pe32-min.exe",
+      "expect": { "result": "removed", "removed": 0, "size_after": 1024 },
+      "expect_from": "generator"
+    },
+    {
+      "id": "strip.stale-entry-refused",
+      "op": "strip",
+      "fixture": "pe32-stale-entry.exe",
+      "expect": { "result": "refused", "bytes_unchanged": true },
+      "expect_from": "engine",
+      "note": "Acting on the entry would cut 4096 bytes off a 1024-byte file's section; refusing is the only answer that does not delete data. The reason string is not compared, only that nothing changed."
+    },
+    {
+      "id": "strip.empty-table-cleared",
+      "op": "strip",
+      "fixture": "pe32-empty-table.exe",
+      "expect": { "result": "removed", "removed": 0, "size_after": 2048, "table_after": null },
+      "expect_from": "generator",
+      "note": "An entry naming a zero-length certificate is cleared, not truncated. No bytes dropped, entry cleared."
+    },
+
+    {
+      "id": "container.512",
+      "op": "container_stream",
+      "fixture": "cfb-512.bin",
+      "expect": { "sector_size": 512, "stream_size": 4096 },
+      "expect_from": "generator"
+    },
+    {
+      "id": "container.4096",
+      "op": "container_stream",
+      "fixture": "cfb-4096.bin",
+      "expect": { "sector_size": 4096, "stream_size": 4096 },
+      "expect_from": "generator",
+      "note": "The same stream at both sector sizes is the case that catches a reader whose sector stride only agrees at 512."
+    },
+    {
+      "id": "container.directory-loop-refused",
+      "op": "container_stream",
+      "fixture": "cfb-directory-loop.bin",
+      "expect": { "result": "refused" },
+      "expect_from": "generator"
+    },
+    {
+      "id": "container.claimed-length",
+      "op": "container_stream",
+      "fixture": "cfb-claimed-length.bin",
+      "expect": { "sector_size": 512, "stream_size": 4096 },
+      "expect_from": "generator",
+      "note": "The directory entry claims 2^62 bytes. The answer must come from the allocation chain, which holds 4096, and must not follow the claim. This is the case that caught the fixture builder's own off-by-one."
+    }
+  ]
+}
