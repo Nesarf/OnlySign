@@ -8,6 +8,8 @@ cover this cover both.
     python -m onlysign certs                      what could sign
     python -m onlysign sign  <file>...            sign, and record what was signed
     python -m onlysign check                      compare the ledger against the files
+    python -m onlysign digests <file>...          write the digest list a release ships
+    python -m onlysign verify <sig> --data <f>    check a signature kept apart from the bytes
     python -m onlysign trust                     show what the trust stores hold
 
 Exit codes are meant to be used: 0 when everything asked for happened, 1 when something did not, and
@@ -22,11 +24,13 @@ import os
 import sys
 from typing import Any
 
+from . import manifest
 from . import mark as marks
 from . import notice
 from . import phrases
 from .notice import text as notice_text
-from .engine import audit, bootmark, certs, discover, gate, ledger, pe, signer, trust, workflow
+from .engine import (audit, bootmark, certs, discover, gate, ledger, pe, portable, signer,
+                     trust, workflow)
 from .engine import backend as backends
 
 
@@ -390,6 +394,33 @@ def build_parser() -> argparse.ArgumentParser:
     mar.add_argument("--dry-run", action="store_true")
     mar.add_argument("--json", action="store_true")
     mar.set_defaults(func=_cmd_mark)
+    dig = sub.add_parser(
+        "digests",
+        help="write the digest list a release ships, or check one",
+        description="A list of '<digest>  <name>' lines, in the format sha256sum already reads. "
+                    "For a format with nowhere inside itself to keep a signature, this list is "
+                    "what gets signed, and whoever checks it has to trust one thing instead of "
+                    "however many artifacts the release has.")
+    dig.add_argument("paths", nargs="*", help="the artifacts to list")
+    dig.add_argument("--root", default="",
+                     help="names are written relative to this directory, with forward slashes, so "
+                          "the list verifies on a machine that spells the separator differently")
+    dig.add_argument("--out", default="", help="where to write it; standard output by default")
+    dig.add_argument("--check", default="", metavar="LIST",
+                     help="the other direction: verify the files this list names")
+    dig.add_argument("--base", default="",
+                     help="where to look for them; beside the list itself by default")
+    dig.set_defaults(func=_cmd_digests)
+
+    ver = sub.add_parser(
+        "verify",
+        help="check a signature that was kept apart from the bytes it covers",
+        description="Read a detached PKCS#7 signature and compare the digest inside it with a "
+                    "file. Two questions are reported apart: whether the signature holds under the "
+                    "certificate it names, and whether the content it covers is this file.")
+    ver.add_argument("signature", help="the detached signature (.p7, .p7b, .p7s)")
+    ver.add_argument("--data", required=True, help="the file whose bytes it should cover")
+    ver.set_defaults(func=_cmd_verify)
     return parser
 
 
@@ -481,6 +512,90 @@ def _cmd_mark(args: argparse.Namespace) -> int:
         if args.dry_run:
             print("dry run: nothing was written.")
     return 0 if not failed else 1
+
+
+def _cmd_digests(args: argparse.Namespace) -> int:
+    """Write the digest list a release ships beside its artifacts, or check one.
+
+    One verb with two directions, the same way ``sign`` signs and records: a list nobody can check
+    is a list somebody reads once. Both directions go through ``manifest``, because the format is
+    the agreement -- a writer and a reader that each parse it their own way agree only until the
+    first file with a space in its name.
+
+    ``--out`` is opened with ``newline=""`` on purpose. The default translates a line feed into
+    whatever this platform calls a line break, which on Windows would put carriage returns into a
+    file whose entire value is that two machines produce the same bytes from it.
+    """
+    if args.check:
+        try:
+            with open(args.check, "r", encoding="utf-8", newline="") as handle:
+                written = handle.read()
+        except OSError as exc:
+            print(f"{args.check}: {exc}", file=sys.stderr)
+            return 2
+        base = args.base or os.path.dirname(os.path.abspath(args.check))
+        report = manifest.check(written, base)
+        # Two different facts, printed under two different words: a file that was edited since the
+        # list was written and a file that is not there call for two different repairs, and a single
+        # "mismatch" line is what makes a person check the wrong one.
+        for name in report.changed:
+            print(f"changed: {name}")
+        for name in report.missing:
+            print(f"gone:    {name}")
+        for problem in report.problems:
+            print(problem, file=sys.stderr)
+        print(report.describe())
+        return 0 if report.ok else 1
+
+    if not args.paths:
+        print("nothing to list: name the artifacts, or --check <list> to verify one.", file=sys.stderr)
+        return 2
+    if args.root and not os.path.isdir(args.root):
+        print(f"{args.root}: not a directory", file=sys.stderr)
+        return 2
+    for path in args.paths:
+        if not os.path.isfile(path):
+            print(f"{path}: no such file", file=sys.stderr)
+            return 2
+
+    body = manifest.build(args.paths, args.root or None)
+    if args.out:
+        with open(args.out, "w", encoding="utf-8", newline="") as handle:
+            handle.write(body)
+        print(f"{args.out}  ({len(body.splitlines())} file(s))")
+    else:
+        sys.stdout.write(body)
+    return 0
+
+
+def _cmd_verify(args: argparse.Namespace) -> int:
+    """Check a signature that was kept apart from the bytes it covers.
+
+    Two questions live in a signature and this keeps them apart. The first is arithmetic: was this
+    block produced by the key its certificate names, over the content it carries. The second is the
+    reason a detached signature exists at all: is that content these bytes. A report that answered
+    only the first would read as a pass on a file nothing ever compared.
+
+    No Windows and no trust store, deliberately. "Was this signed by that certificate" and "does
+    this machine trust that certificate" are different questions, and only the second one is policy
+    -- which makes it the caller's.
+    """
+    for path in (args.signature, args.data):
+        if not os.path.isfile(path):
+            print(f"{path}: no such file", file=sys.stderr)
+            return 2
+    try:
+        with open(args.signature, "rb") as handle:
+            blob = handle.read()
+        with open(args.data, "rb") as handle:
+            data = handle.read()
+    except OSError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+
+    report = portable.verify_detached(blob, data)
+    print(report.describe())
+    return 0 if report.ok else 1
 
 
 def command_names() -> list[str]:

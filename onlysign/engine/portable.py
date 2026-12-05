@@ -430,9 +430,20 @@ def _verify_signer(report: Report, signed_data: der.Node, content: der.Node | No
             raise NotASignature("the block carries neither content nor bytes to check it against")
         content_digest = digest_constructor(body).digest()
         if signer.message_digest and signer.message_digest != content_digest:
-            signer.failures.append(
-                "the digest inside the authenticated attributes is not the digest of the content "
-                "the block carries, so the attributes were moved to a different content")
+            # Two failures that look alike and are not. Embedded, the attributes and the content
+            # travel in one block, so a digest that does not match the content means somebody
+            # swapped the attributes. Detached, the attributes are where the signature left them
+            # and the bytes are whatever the caller brought -- so the same sentence would blame
+            # the wrong party, and the caller would go looking for a tampered attribute where the
+            # real answer is "this signature was made for a different content".
+            if covered is not None:
+                signer.failures.append(
+                    "the digest inside the signature is not the digest of the bytes handed in, so "
+                    "this signature was made for a different content")
+            else:
+                signer.failures.append(
+                    "the digest inside the authenticated attributes is not the digest of the "
+                    "content the block carries, so the attributes were moved to a different content")
             report.problems.extend(signer.failures)
             return
 

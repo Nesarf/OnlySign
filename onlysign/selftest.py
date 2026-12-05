@@ -1444,6 +1444,8 @@ def main() -> int:
     check("a release list is a file anything can verify",
           a_release_list_is_a_file_anything_can_verify)
 
+    detached_work = scratch / "detached"
+
     def a_detached_signature_says_which_bytes_it_covers():
         # A detached signature carries no content: it names the type and expects the bytes to come
         # from somewhere else. The thing worth proving is that the verifier reads the caller's
@@ -1512,8 +1514,81 @@ def main() -> int:
         truthy(any("no content" in problem for problem in alone.problems),
                f"the refusal does not say the content is missing: {alone.problems}")
 
+        # Left behind as files, because the next check is not about this function: it is about two
+        # verbs handing one artifact to another, and a signature that only ever existed in memory
+        # would test the engine a second time instead of the path a person takes.
+        detached_work.mkdir(exist_ok=True)
+        (detached_work / "SHA256SUMS").write_bytes(covered)
+        (detached_work / "SHA256SUMS.p7").write_bytes(blob)
+
     check("a detached signature says which bytes it covers",
           a_detached_signature_says_which_bytes_it_covers)
+
+    def the_digest_list_survives_a_round_trip():
+        # The module has its own check already. This one is about the door, because a list nobody
+        # can produce without writing Python is a list somebody will produce by hand -- and the
+        # hand-written version is where the two-space separator becomes one space.
+        folder = scratch / "digests"
+        folder.mkdir()
+        for name, body in (("b.bin", b"bravo"), ("a.bin", b"alpha")):
+            (folder / name).write_bytes(body)
+        listed = folder / "SHA256SUMS"
+
+        # Named in the order b, a -- and expected back in the order a, b. Sorting is the point: two
+        # machines building the same release have to write the same bytes here, and the order a
+        # person happened to type is not something the other machine can know.
+        code, said = run_cli("digests", str(folder / "b.bin"), str(folder / "a.bin"),
+                             "--root", str(folder), "--out", str(listed))
+        same(code, 0, f"the digests command's exit code ({said.strip()!r})")
+        lines = listed.read_text(encoding="utf-8").splitlines()
+        same([line.split("  ", 1)[1] for line in lines], ["a.bin", "b.bin"],
+             "the order the list puts the files in")
+        same(len(lines[0].split("  ", 1)[0]), 64, "the digest width")
+        same(b"\r\n" in listed.read_bytes(), False,
+             "a carriage return in the list, which would make the file a Windows file")
+
+        code, said = run_cli("digests", "--check", str(listed))
+        same(code, 0, f"checking a list nothing has touched ({said.strip()!r})")
+
+        # Two facts told apart. A file that was edited and a file that is gone call for two
+        # different repairs; a single "mismatch" line is what sends a person after the wrong one.
+        (folder / "a.bin").write_bytes(b"ALPHA")
+        (folder / "b.bin").unlink()
+        code, said = run_cli("digests", "--check", str(listed))
+        same(code, 1, f"checking a list against a folder that moved ({said.strip()!r})")
+        truthy("changed: a.bin" in said, f"the edited file is not named as changed: {said!r}")
+        truthy("gone:    b.bin" in said, f"the missing file is not named as gone: {said!r}")
+
+    check("the digest list is written and checked from the command line",
+          the_digest_list_survives_a_round_trip)
+
+    def the_detached_signature_is_checked_from_the_command_line():
+        if not (detached_work / "SHA256SUMS.p7").is_file():
+            raise NotTested(
+                "no detached signature reached the disk, because the check that makes one did not "
+                "run; cryptography is the dependency that decides it")
+
+        code, said = run_cli("verify", str(detached_work / "SHA256SUMS.p7"),
+                             "--data", str(detached_work / "SHA256SUMS"))
+        same(code, 0, f"verifying a signature against the bytes it covers ({said.strip()!r})")
+        truthy("the digest it carries is this file's" in said,
+               f"the report does not say the digest was compared with the file: {said!r}")
+
+        other = detached_work / "SHA256SUMS.other"
+        other.write_bytes((detached_work / "SHA256SUMS").read_bytes() + b"\n")
+        code, said = run_cli("verify", str(detached_work / "SHA256SUMS.p7"),
+                             "--data", str(other))
+        same(code, 1, f"verifying a signature against bytes it was not made for ({said.strip()!r})")
+        # The sentence has to name the bytes that were handed in. The embedded wording -- that the
+        # attributes were moved to a different content -- is true of an embedded block and false
+        # here, where the attributes sit exactly where the signature put them and the bytes are
+        # whatever the caller brought. A refusal that blames the wrong party is worse than a terse
+        # one, because it is actionable and points the wrong way.
+        truthy("bytes handed in" in said,
+               f"the refusal blames something other than the bytes handed in: {said!r}")
+
+    check("a detached signature is checked from the command line",
+          the_detached_signature_is_checked_from_the_command_line)
 
     # --- the window's structure, without needing a display -------------------- #
     print()
