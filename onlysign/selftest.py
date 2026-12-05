@@ -1352,6 +1352,38 @@ def main() -> int:
     check("every verb the command line offers reaches the executable",
           every_verb_the_command_line_offers_is_reachable)
 
+    def asking_for_help_answers_about_the_command_line():
+        # One executable, two doors. `--help` is not a verb, so it used to fall through to the
+        # window: the answer a person got listed `--check`, `--tabs` and `--geometry` -- the switches
+        # of a door they had not opened -- and not one of the verbs this build exists to offer.
+        import contextlib
+        import io
+        import OnlySign
+        from onlysign import cli as cli_module
+
+        captured = io.StringIO()
+        with contextlib.redirect_stdout(captured):
+            try:
+                OnlySign.main(["--help"])
+            except SystemExit:
+                pass
+        text = captured.getvalue()
+        truthy(text.strip(), "asking the executable for --help printed nothing")
+        # The usage line, not the whole text: the command line's help names the window on purpose,
+        # to say where the window's own switches are listed. What must not happen is the usage line
+        # itself reading `onlysign-gui`, which is what an answer from the wrong door looks like.
+        falsy("usage: onlysign-gui" in text,
+              f"--help was answered in the window's voice: {text[:300]!r}")
+        truthy("usage: onlysign " in text or "usage: onlysign\n" in text,
+               f"--help is not in the command line's voice: {text[:300]!r}")
+        truthy("onlysign-gui --help" in text,
+               "the command line's help does not say where the window's own switches are listed")
+        for verb in cli_module.command_names():
+            truthy(verb in text, f"the help does not mention the verb {verb!r}")
+
+    check("asking for help answers about the command line",
+          asking_for_help_answers_about_the_command_line)
+
     # --- the window's structure, without needing a display -------------------- #
     print()
     print("what the window says it offers")

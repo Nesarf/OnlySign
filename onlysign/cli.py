@@ -304,7 +304,10 @@ def _cmd_trust(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="onlysign",
-        description="Sign local build artifacts, and be able to say later what was signed.")
+        description="Sign local build artifacts, and be able to say later what was signed.",
+        epilog="With no command at all the window opens instead. Its own switches -- --check, "
+               "--tabs, --geometry -- are listed by `onlysign-gui --help` and are deliberately not "
+               "here, because they belong to the other door.")
     sub = parser.add_subparsers(dest="command", required=True)
 
     scan = sub.add_parser("scan", help="propose the artifacts in a project")

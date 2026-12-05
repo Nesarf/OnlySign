@@ -19,10 +19,16 @@ from onlysign.gui import main as window
 # of a list is a second place for it to be wrong.
 COMMANDS = set(command_names())
 
+# `--help` belongs to the command line even though it is not one of its verbs. A console build asked
+# for help has to answer in the command line's voice: what it used to do was hand `--help` to the
+# window, so the answer listed `--check`, `--tabs` and `--geometry` -- three switches the person who
+# typed `--help` was not looking at, and not one of the verbs this executable exists to offer.
+HELP = ("--help", "-h")
+
 
 def main(argv: list[str] | None = None) -> int:
     arguments = list(sys.argv[1:] if argv is None else argv)
-    if arguments and arguments[0] in COMMANDS:
+    if arguments and (arguments[0] in COMMANDS or arguments[0] in HELP):
         return command_line(arguments)
     return window(arguments)
 
