@@ -32,6 +32,7 @@ if str(ROOT) not in sys.path:
 
 from onlysign import gui as gui_module  # noqa: E402
 from onlysign import i18n  # noqa: E402
+from onlysign import manifest as manifest_module  # noqa: E402
 from onlysign import mark  # noqa: E402
 from onlysign import notice as notice_module  # noqa: E402
 from onlysign.engine import (  # noqa: E402
@@ -1383,6 +1384,65 @@ def main() -> int:
 
     check("asking for help answers about the command line",
           asking_for_help_answers_about_the_command_line)
+
+    def a_release_list_is_a_file_anything_can_verify():
+        # Some formats have nowhere inside themselves to put a signature. The answer that everything
+        # already reads is a list of digests shipped beside the artifacts, with the signature on the
+        # list -- so this writes that list in the format `sha256sum -c` reads, and nothing fancier.
+        import hashlib
+        import re
+
+        work = scratch / "manifest"
+        work.mkdir()
+        (work / "b.exe").write_bytes(b"second")
+        (work / "a.exe").write_bytes(b"first")
+        text = manifest_module.build([work / "b.exe", work / "a.exe"])
+
+        lines = text.splitlines()
+        same(len(lines), 2, "the number of lines")
+        truthy(lines[0].endswith("  a.exe"), f"the first line is not a.exe: {lines[0]!r}")
+        truthy(lines[1].endswith("  b.exe"), f"the second line is not b.exe: {lines[1]!r}")
+        for line in lines:
+            truthy(re.fullmatch(r"[0-9a-f]{64}  [^ ].*", line),
+                   f"this is not a line sha256sum would read: {line!r}")
+        # No carriage returns: a list is compared with a diff as often as it is verified.
+        falsy("\r" in text, "the list carries carriage returns")
+        # And the digest is the file's, not something that merely looks like one.
+        truthy(hashlib.sha256(b"first").hexdigest() in lines[0],
+               f"the first line does not carry the digest of its file: {lines[0]!r}")
+
+        # The order belongs to the names, not to how the caller listed them: two machines building
+        # the same release have to write the same bytes or the signature covers nothing portable.
+        same(manifest_module.build([work / "a.exe", work / "b.exe"]), text,
+             "the list changed when the input order did")
+
+        report = manifest_module.check(text, work)
+        truthy(report.ok, f"an unchanged directory did not match its own list: {report.describe()}")
+        same(report.checked, 2, "the number of files that matched")
+
+        # A changed file and a missing one are two different facts and are reported as two.
+        (work / "a.exe").write_bytes(b"first, but not really")
+        report = manifest_module.check(text, work)
+        falsy(report.ok, "a changed file was reported as matching")
+        same(report.changed, ["a.exe"], "the files reported as changed")
+        falsy(report.missing, "nothing was missing, and one was reported missing")
+        (work / "a.exe").write_bytes(b"first")
+        (work / "b.exe").unlink()
+        report = manifest_module.check(text, work)
+        falsy(report.ok, "a missing file was reported as matching")
+        same(report.missing, ["b.exe"], "the files reported as missing")
+
+        # A line that is not the format is refused rather than guessed at: a name that swallowed a
+        # third field would be opened under the wrong name and simply not found.
+        for bad in ("deadbeef  a.exe", "not a digest line", "a" * 64 + " a.exe"):
+            try:
+                manifest_module.read(bad)
+            except ValueError:
+                continue
+            raise AssertionError(f"this line was accepted and should not be: {bad!r}")
+
+    check("a release list is a file anything can verify",
+          a_release_list_is_a_file_anything_can_verify)
 
     # --- the window's structure, without needing a display -------------------- #
     print()
