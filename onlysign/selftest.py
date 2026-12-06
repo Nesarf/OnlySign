@@ -1242,6 +1242,59 @@ def main() -> int:
             truthy("ONLYSIGN" in shown.stdout,
                    f"the directory entry mtools read back: {shown.stdout.strip()!r}")
 
+    def a_dos_floppy_boots_and_reads_back_as_a_filesystem_after_it_boots():
+        # Two halves, and the point of the check is that this medium is both at once. A disk that
+        # boots but carries no BPB is one a DOS machine can start and cannot read: the mark would be
+        # visible only while the machine is starting, and everything anyone did with the disk
+        # afterwards would be done to a blank surface. The text is written down twice for the same
+        # reason it is printed twice elsewhere -- the firmware and the operating system that arrive
+        # at different moments cannot see each other's copy.
+        import struct
+
+        from onlysign.engine import dosboot                        # noqa: PLC0415 - a sample
+
+        image = dosboot.build_image("ONLYSIGN-MARK v1 | dos")
+        same(len(image), dosboot.IMAGE_BYTES, "the size of a 1.44 MB image")
+
+        # The header DOS tools parse, and the geometry the rest of this check walks through.
+        same(image[0:3], b"\xEB\x3C\x90", "the jump over the header")
+        same(image[3:11], dosboot.OEM_NAME, "the OEM name")
+        same(len(dosboot.bpb()), dosboot.CODE_OFFSET - 11, "the size of the BPB")
+        same(struct.unpack_from("<H", image, 11)[0], dosboot.SECTOR, "bytes per sector")
+        same(struct.unpack_from("<H", image, 19)[0], dosboot.TOTAL_SECTORS, "total sectors")
+        same(image[21], dosboot.MEDIA_DESCRIPTOR, "the media descriptor")
+        same(struct.unpack_from("<H", image, 22)[0], dosboot.SECTORS_PER_FAT, "sectors per FAT")
+        same(struct.unpack_from("<H", image, 24)[0], dosboot.SECTORS_PER_TRACK, "sectors a track")
+        same(struct.unpack_from("<H", image, 26)[0], dosboot.HEADS, "head count")
+
+        # The one position-dependent constant in the code. `bootmark` puts the text right after the
+        # code at offset 0; this layout puts both behind the header, so the immediate has to name
+        # the moved address. A sector whose `si` still pointed at the bare layout would run and
+        # print the wrong bytes, which reads as working firmware and is worse than one that stops.
+        same(struct.unpack_from("<H", image, dosboot.TEXT_IMMEDIATE_AT)[0],
+             0x7C00 + dosboot.TEXT_OFFSET, "the address the code prints from")
+
+        # Both FATs, identical, with the two reserved entries a reader treats as used space.
+        first = dosboot.RESERVED * dosboot.SECTOR
+        second = (dosboot.RESERVED + dosboot.SECTORS_PER_FAT) * dosboot.SECTOR
+        span = dosboot.SECTORS_PER_FAT * dosboot.SECTOR
+        same(image[first:first + span], image[second:second + span],
+             "the two FATs, which a reader treats as interchangeable")
+        same(image[first:first + 3], b"\xF0\xFF\xFF", "the two reserved FAT entries")
+
+        # One root entry naming one file, and the cluster it names holds the mark.
+        root_at = (dosboot.RESERVED + dosboot.FAT_COUNT * dosboot.SECTORS_PER_FAT) * dosboot.SECTOR
+        same(image[root_at:root_at + 11], b"ONLYSIGNTXT", "the name in the root directory")
+        first_cluster = struct.unpack_from("<H", image, root_at + 26)[0]
+        size = struct.unpack_from("<I", image, root_at + 28)[0]
+        data_at = dosboot.DATA_START + (first_cluster - 2) * dosboot.SECTORS_PER_CLUSTER
+        data_at *= dosboot.SECTOR
+        same(image[data_at:data_at + size], b"ONLYSIGN-MARK v1 | dos\r\n", "the file's bytes")
+
+        # And the signature, which is the one thing this shares with the bare sector: from here on
+        # the firmware has somewhere to jump to.
+        same(image[510:512], b"\x55\xAA", "the boot signature")
+
     def every_verb_the_command_line_offers_is_reachable():
         # The entry point that gets packaged decides between the window and the command line, and it
         # held its own literal set of verbs. That literal was wrong in BOTH directions: it was missing
@@ -1405,6 +1458,8 @@ def main() -> int:
     check("a format that can be signed is refused", a_format_that_can_be_signed_is_refused)
     check("the mark command writes a boot sector", the_mark_command_writes_a_boot_sector)
     check("a PC-98 medium has the geometry PC-98 has", a_pc98_medium_has_the_geometry_pc98_has)
+    check("a DOS floppy is a filesystem and a boot sector at once",
+          a_dos_floppy_boots_and_reads_back_as_a_filesystem_after_it_boots)
     check("no identity means no mark", no_identity_means_no_mark)
     check("which carrier applies is decided in one place",
           one_decision_about_which_carrier_applies)

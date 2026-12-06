@@ -27,6 +27,7 @@ is that output.
 from __future__ import annotations
 
 import os
+import struct
 
 # The code up to the point where the text begins. Fixed length, no relocations that depend on where
 # the text lands: the `mov si, 0x7C44` inside it is assembled against TEXT_OFFSET, so the two are
@@ -53,8 +54,8 @@ MAX_TEXT_BYTES = SIGNATURE_OFFSET - TEXT_OFFSET - len(LINE_ENDING) - 1
 # `mov si, 0x7C44` -- the text address the code was assembled with. The sector is loaded at 0x7C00
 # by the firmware, which is the only thing that makes this a constant.
 LOAD_ADDRESS = 0x7C00
-_SI_IMMEDIATE_AT = 0x2E              # offset of the `BE` opcode in `BE 44 7C`
-_SI_IMMEDIATE = CODE[_SI_IMMEDIATE_AT + 1: _SI_IMMEDIATE_AT + 3]
+SI_IMMEDIATE_AT = 0x2E              # offset of the `BE` opcode in `BE 44 7C`
+_SI_IMMEDIATE = CODE[SI_IMMEDIATE_AT + 1: SI_IMMEDIATE_AT + 3]
 
 FLOPPY_IMAGE_BYTES = 1474560         # a 1.44 MB floppy: three sectors of BPB-free boot record and
 FLOPPY_SECTOR_BYTES = 512            # the rest zeros, so an emulator has a device to boot from
@@ -66,6 +67,17 @@ BIOS_TELETYPE = 0x10
 
 class MarkDoesNotFit(ValueError):
     """Raised when the text is longer than a boot sector can carry."""
+
+
+def code_at(text_address: int) -> bytes:
+    """`CODE` with its `si` immediate set so the text starts at `text_address`.
+
+    The immediate is the one thing in the code that depends on where the text lands. A layout that
+    moves the code without moving this produces a sector that runs and prints the wrong bytes, which
+    looks like working firmware and is worse than one that crashes.
+    """
+    return (CODE[:SI_IMMEDIATE_AT + 1] + struct.pack("<H", text_address)
+            + CODE[SI_IMMEDIATE_AT + 3:])
 
 
 def build(text: str) -> bytes:

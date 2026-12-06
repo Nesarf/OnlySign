@@ -8,6 +8,7 @@ separate script: it needs something a normal run does not have, and a suite that
 checks on a machine without QEMU is worse than one that does not pretend to make the claim.
 
     python tools/boot-check.py                       # builds an image and boots it here
+    python tools/boot-check.py --dos                 # a FAT12 floppy instead of a bare record
     python tools/boot-check.py --qemu <qemu-system-i386.exe>
     python tools/boot-check.py --identity IDENTITY.local.json   # the real names, not the test's
 
@@ -29,7 +30,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from onlysign import mark  # noqa: E402
-from onlysign.engine import bootmark  # noqa: E402
+from onlysign.engine import bootmark, dosboot  # noqa: E402
 
 TEST_MARK = "ONLYSIGN-MARK v1 | (c) TEST-PRIMARY [TEST-SECONDARY] | kind:boot-sector"
 
@@ -73,6 +74,8 @@ def main() -> int:
     parser.add_argument("--identity", default="", help="a local identity JSON, for the real names")
     parser.add_argument("--seconds", type=int, default=25,
                         help="how long to let it run (the sector halts, so it never exits by itself)")
+    parser.add_argument("--dos", action="store_true",
+                        help="write a FAT12 floppy (boot record plus BPB), not a bare boot record")
     parser.add_argument("--keep", default="", help="write the image here and leave it")
     args = parser.parse_args()
 
@@ -84,8 +87,14 @@ def main() -> int:
     scratch = args.keep or tempfile.mkdtemp(prefix="bootmark-")
     Path(scratch).mkdir(parents=True, exist_ok=True)
     image = Path(scratch) / "mark.img"
-    size = bootmark.write_image(image, text)
-    print(f"image    : {image}  ({size} bytes, boot record = the sector)")
+    if args.dos:
+        data = dosboot.build_image(text)
+        image.write_bytes(data)
+        size = len(data)
+        print(f"image    : {image}  ({size} bytes, FAT12 with the boot record as its BPB)")
+    else:
+        size = bootmark.write_image(image, text)
+        print(f"image    : {image}  ({size} bytes, boot record = the sector)")
 
     # `if=floppy` and an explicit `format=raw`, because QEMU otherwise probes and warns that guessing
     # a raw image is dangerous -- which is true, and the warning buries the output being looked for.
