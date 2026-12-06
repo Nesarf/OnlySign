@@ -78,7 +78,18 @@ pier:
 size: $(OUT)
 	python ../tools/kernel-size.py $(KERNEL_BIN)
 
+# `rm -f` is a POSIX tool, so this failed on Windows for the same reason `size` did -- and the way it
+# failed was worse: a recipe make cannot run stops the target, so `make clean` did nothing at all and
+# said nothing about why. Two names rather than one, because a Windows build and a Linux build share
+# this directory and differ only by the suffix. Whichever name is absent is skipped silently, which is
+# what `-f` was doing on the other side.
+ifeq ($(OS),Windows_NT)
 clean:
-	rm -f $(OUT)
+	@if exist "$(OUT)" del /q "$(OUT)"
+	@if exist "$(OUT).exe" del /q "$(OUT).exe"
+else
+clean:
+	@rm -f $(OUT) $(OUT).exe
+endif
 
 .PHONY: check pier size clean
