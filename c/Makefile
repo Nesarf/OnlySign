@@ -43,7 +43,19 @@ else
 KERNEL_BIN ?= $(firstword $(wildcard $(OUT) $(OUT).exe))
 endif
 
+# The output directory holds build products and is not in the repository, so a clean checkout has no
+# build/ -- and the linker does not create it. The failure reads "cannot open output file", which
+# sounds like a permission problem and is a missing directory. This only ever shows up in a clean
+# checkout, which is to say in CI: every machine that has built before already has the directory.
+ifeq ($(OS),Windows_NT)
+OUT_DIR       = $(subst /,\,$(patsubst %/,%,$(dir $(OUT))))
+MAKE_OUT_DIR  = if not exist "$(OUT_DIR)" mkdir "$(OUT_DIR)"
+else
+MAKE_OUT_DIR  = mkdir -p $(dir $(OUT))
+endif
+
 $(OUT): $(SOURCES) $(HEADERS)
+	@$(MAKE_OUT_DIR)
 	$(CC) $(CFLAGS) -o $(OUT) $(SOURCES)
 
 check: $(OUT)
