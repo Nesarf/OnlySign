@@ -33,7 +33,15 @@ HEADERS  = kernel/kernel.h
 # whichever of the two names actually exists. Expanded in the recipe rather than here, because the
 # first build is what creates it. Without this, `make check` on this machine searched for a file
 # nothing produces and reported a missing kernel for the kernel it had just built.
+# Which name `check` looks for depends on the platform, not on which file happens to exist: a
+# Windows build and a Linux build share this directory, so both names can be present at once, and
+# picking the wrong one fails with "not a valid Win32 application" on Windows and with an
+# exec-format error on Linux. `OS` is set by make on Windows and undefined elsewhere.
+ifeq ($(OS),Windows_NT)
+KERNEL_BIN ?= $(firstword $(wildcard $(OUT).exe $(OUT)))
+else
 KERNEL_BIN ?= $(firstword $(wildcard $(OUT) $(OUT).exe))
+endif
 
 $(OUT): $(SOURCES) $(HEADERS)
 	$(CC) $(CFLAGS) -o $(OUT) $(SOURCES)

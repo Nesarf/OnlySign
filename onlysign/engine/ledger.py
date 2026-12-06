@@ -25,17 +25,24 @@ import ctypes
 import hashlib
 import json
 import os
+import sys
 import time
 from ctypes import wintypes
 from dataclasses import dataclass, field
 from typing import Any, Iterator
 
-_kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-_kernel32.CreateFileW.restype = wintypes.HANDLE
-_kernel32.CreateFileW.argtypes = [
-    wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
-    wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE,
-]
+# kernel32 exists only on Windows, and importing this module must not require it: the behaviour
+# vectors ask the C kernel a question on whatever machine the kernel was built on, and the Python
+# side of that harness only hashes a file. The lock in `exclusive` is the one place this module
+# needs Windows, and it is needed only when appending -- so it is resolved there, not here.
+_kernel32 = None
+if sys.platform == "win32":
+    _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    _kernel32.CreateFileW.restype = wintypes.HANDLE
+    _kernel32.CreateFileW.argtypes = [
+        wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
+        wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE,
+    ]
 
 _GENERIC_READ = 0x80000000
 _GENERIC_WRITE = 0x40000000
@@ -147,6 +154,13 @@ def exclusive(path: str | os.PathLike[str],
     default sharing mode on Windows lets a second writer in, and a lock that lets the other writer
     in is not a lock. Readers are still allowed through, so a status view never blocks a signing.
     """
+    if _kernel32 is None:
+        # A refusal that names the one thing missing, rather than an AttributeError from an import
+        # that has nothing to do with what the caller asked for. Reading a ledger works everywhere;
+        # writing one is the platform's job.
+        raise OSError("a ledger is appended under a Windows sharing-mode lock, which this platform "
+                      "does not have; reading one works here, appending one needs Windows")
+
     deadline = time.monotonic() + timeout
     handle = None
     while True:

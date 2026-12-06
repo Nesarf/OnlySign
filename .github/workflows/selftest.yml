@@ -4,10 +4,14 @@
 # honest statement about this repository was "it passes on the machine it was written on, when somebody
 # remembers". A test suite nobody runs on a change is a claim, not a check.
 #
-# Three things about the shape of it:
+# Four things about the shape of it:
 #
-# * **Windows, not Linux.** The tool signs through the `Set-AuthenticodeSignature` that ships with
-#   Windows PowerShell, and reads PE certificate tables. A Linux runner could not run it at all.
+# * **Windows for the engine.** The tool signs through the `Set-AuthenticodeSignature` that ships
+#   with Windows PowerShell, and reads PE certificate tables. A Linux runner could not run it at all.
+#   The C kernel is the exception and gets its own Linux job: it has no dependency on Windows, and
+#   the vectors it answers are the same file the engine answers -- so the part meant to run on a
+#   printer is now checked on a machine that is not this one. It found two real defects the first
+#   time it ran: a POSIX call that -std=c89 hides, and an import that reached for kernel32.
 # * **Both PowerShell editions.** The engine supports Windows PowerShell 5.1 and PowerShell 7, and both
 #   are on a windows runner. The two editions have already diverged once in a way that only one of them
 #   showed -- `ConvertFrom-Json` inferring `[DateTime]` in 6.0 and later -- so the same checks are run
@@ -119,3 +123,25 @@ jobs:
           name: gui-smoke-log
           path: gui-smoke.log
           if-no-files-found: ignore
+
+  kernel:
+    name: the C kernel, on a machine with no Windows at all
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      # setup-python is here for the name, not the version: the Makefile calls `python`, which a
+      # bare ubuntu runner does not have -- it has `python3`. The harness asks nothing else of the
+      # machine: no signer, no timestamp authority, no window.
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      # -std=c89 -pedantic -Werror is part of the command, so this is also the check that the kernel
+      # still compiles where nothing else will. `make pier` is deliberately absent: the three entry
+      # stubs are PE objects for win32 and win64, and a Linux gcc cannot produce them -- they stay a
+      # local check, for the same reason the third stub is assembled but never executed.
+      - name: build it and ask it the same 32 vectors
+        run: |
+          cd c
+          make check

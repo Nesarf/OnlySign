@@ -8,6 +8,14 @@
  * tests/README.md, because the harness that compares this build against the Python engine reads
  * exactly that line and nothing else. */
 
+/* ftruncate and fileno are POSIX, not C89, and with -std=c89 glibc hides them behind this macro.
+ * Without it the failure lands on a line whose syntax is perfectly fine -- "expected ')' before
+ * 'size'" -- because off_t never got declared. It has to be defined before any header, since the
+ * macro changes what those headers expose. Windows does not need it and would not know it. */
+#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include <stdio.h>
 #include <string.h>
 
