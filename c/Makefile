@@ -71,8 +71,12 @@ pier:
 	../build/pier-tail
 	python ../tools/pier-check.py
 
+# Not `ls -l`: that is a POSIX tool, and on Windows the recipe failed before printing anything, so the
+# rule in README.md ("one executable, 100 KB is the target") had no target that measured it. The tool
+# it runs reports the size of the file rather than binutils' section sizes, and exits non-zero when the
+# target is exceeded -- a size that only prints is a size nobody enforces.
 size: $(OUT)
-	@ls -l $(OUT)
+	python ../tools/kernel-size.py $(KERNEL_BIN)
 
 clean:
 	rm -f $(OUT)

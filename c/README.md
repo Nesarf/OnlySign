@@ -56,8 +56,10 @@ cli.c               the file-path wrapper: open, seek, print one line
 ```
 
 Built with `-std=c89 -pedantic -Wall -Wextra -Werror`, which is the rules section above turned into
-a command. 33,294 bytes stripped; 1,366 lines of C in `cli.c` and `kernel/` -- `stub/pier-check.c`
-adds 70 more for the entry-stub driver.
+a command. `make size` prints the size against the 100 KB target; the figure depends on the target,
+because a Windows PE carries headers and sections that a stripped Linux binary does not. 33,294 bytes
+is the Linux one with symbols stripped, the Windows build measures 80,944, and this is 1,366 lines of
+C in `cli.c` and `kernel/` -- `stub/pier-check.c` adds 70 more for the entry-stub driver.
 
 All eight verbs answer, and all 32 cases in `tests/vectors.json` agree with the Python engine byte
 for byte -- `cd c && make check`. Two facts about that agreement are worth stating plainly, because a
