@@ -162,6 +162,20 @@ static int truncate_to(FILE *fp, unsigned long size)
 #endif
 }
 
+/* The four answers `os_plan_strip` can give, as the words a device reports them with. The names are
+ * the ones kernel.h uses, lowercased: a device with no filesystem still has to say which one it got,
+ * and `refuse` is the one that stops it writing anything at all. */
+static const char *plan_name(int action)
+{
+    switch (action) {
+    case OS_STRIP_NONE:        return "none";
+    case OS_STRIP_TRUNCATE:    return "truncate";
+    case OS_STRIP_CLEAR_ENTRY: return "clear-entry";
+    case OS_STRIP_REFUSE:      return "refuse";
+    default:                   return "unknown";
+    }
+}
+
 static int verb_strip(const char *path, FILE *fp, os_stream *s)
 {
     os_strip_plan plan;
@@ -211,6 +225,30 @@ static int verb_strip(const char *path, FILE *fp, os_stream *s)
     }
 
     printf("result=removed removed=%lu size_after=%lu table_after=none\n", plan.removed, plan.keep);
+    return OS_EXIT_OK;
+}
+
+/* The half a device with no filesystem builds: ask what removing the signature would amount to, and
+ * stop there. Everything `verb_strip` does after the plan is writing, and writing is the half this
+ * layer leaves to the wrapper. Printing the plan instead of acting on it is what makes the split
+ * checkable on a machine that has no disk to act on -- and `refuse` is the answer that says the
+ * device should leave the bytes alone, which is the only action a printer ever needs to take. */
+static int verb_plan_strip(os_stream *s)
+{
+    os_strip_plan plan;
+    int rc;
+
+    rc = os_plan_strip(s, &plan);
+    if (rc != OS_OK) {
+        /* The entry points past the end of the file: there is no plan to print, and the reason is
+         * the file rather than the request. Reported rather than guessed at, for the same reason
+         * `verb_strip` reports it rather than acting. */
+        printf("plan=refused reason=unreadable\n");
+        return OS_EXIT_OK;
+    }
+    printf("plan=%s offset=%lu removed=%lu keep=%lu entry_at=%lu checksum_at=%lu\n",
+           plan_name(plan.action), plan.offset, plan.removed, plan.keep,
+           plan.entry_at, plan.checksum_at);
     return OS_EXIT_OK;
 }
 
@@ -280,11 +318,11 @@ static void usage(void)
             "  onlysign-c signable          <file>               > yes | no\n"
             "  onlysign-c certificate_table <file>               > \"1024 72\" | none\n"
             "  onlysign-c strip             <file>    > result=removed|refused ...\n"
-            "  onlysign-c container_stream  <file>    > sector=512 stream=4096\n");
-    /* A second call rather than one longer literal: ISO C90 requires a compiler to accept
+            "  onlysign-c container_stream  <file>    > sector=512 stream=4096\n");    /* A second call rather than one longer literal: ISO C90 requires a compiler to accept
      * strings up to 509 characters, and this whole message no longer fits in one. The rule is
      * the one the comment above records; the compiler is what noticed it being broken. */
     fprintf(stderr,
+            "  onlysign-c plan_strip        <file>    > plan=truncate|clear-entry|refuse|none\n"
             "  onlysign-c manifest_line                 < bytes   > valid=yes digest=... name=...\n"
             "\n");
     fprintf(stderr,
@@ -317,7 +355,7 @@ int main(int argc, char **argv)
     }
     if (strcmp(verb, "identify") != 0 && strcmp(verb, "signable") != 0
         && strcmp(verb, "certificate_table") != 0 && strcmp(verb, "strip") != 0
-        && strcmp(verb, "container_stream") != 0) {
+        && strcmp(verb, "plan_strip") != 0 && strcmp(verb, "container_stream") != 0) {
         fprintf(stderr, "no such verb: %s\n", verb);
         usage();
         return OS_EXIT_USAGE;
@@ -340,6 +378,8 @@ int main(int argc, char **argv)
         status = verb_certificate_table(&stream);
     } else if (strcmp(verb, "strip") == 0) {
         status = verb_strip(argv[2], fp, &stream);
+    } else if (strcmp(verb, "plan_strip") == 0) {
+        status = verb_plan_strip(&stream);
     } else {
         status = verb_container_stream(&stream);
     }

@@ -59,7 +59,7 @@ Built with `-std=c89 -pedantic -Wall -Wextra -Werror`, which is the rules sectio
 a command. 33,294 bytes stripped; 1,366 lines of C in `cli.c` and `kernel/` -- `stub/pier-check.c`
 adds 70 more for the entry-stub driver.
 
-All seven verbs answer, and all 32 cases in `tests/vectors.json` agree with the Python engine byte
+All eight verbs answer, and all 32 cases in `tests/vectors.json` agree with the Python engine byte
 for byte -- `cd c && make check`. Two facts about that agreement are worth stating plainly, because a
 green line hides both:
 
@@ -71,6 +71,12 @@ recorded from the Python side, so a shared mistake would agree with itself. Most
 reads. `os_plan_strip` returns what removing it would amount to -- truncate, clear one entry, or
 refuse -- and `cli.c` carries the plan out. A device with no filesystem can implement the first half
 and skip the second.
+
+`plan_strip` is that first half with the second removed: it prints which of the four answers
+`os_plan_strip` gave and writes nothing. It exists as a verb so the split can be checked rather than
+asserted -- `onlysign-c plan_strip tests/fixtures/pe32-stale-entry.exe` prints `plan=refuse`, which
+is the answer that tells a printer to leave the bytes alone. `strip` cannot show that, because it
+acts on the plan before anything is printed.
 
 `detached` from the list above is here in the half this layer can hold, and the other half is out
 of reach for a reason rather than a schedule. The manifest -- one line of `64 lowercase hex, two
