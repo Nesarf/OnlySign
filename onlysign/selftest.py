@@ -2067,6 +2067,29 @@ def main() -> int:
               f"the readme quotes {sorted(wrong_output)} as the number a run prints; the only "
               f"numbers a run can print are {sorted(allowed)}")
 
+        # The plan carries the same number, and it drifted for exactly the reason this check exists:
+        # nothing read it. It said 66 checks while 68 ran, in two places -- the status summary and a
+        # goal title -- and neither was read by anything. A number on a page no check reads is a number
+        # that stops being true quietly, and `design/PLAN.json` is a page: it is the one a reader opens
+        # to find out what this repository is made of.
+        #
+        # Asked about here rather than in a check of its own, because both need the final total and
+        # `check` registers a name before it runs its body. Two checks that each wanted the total would
+        # each read a total short by one, in whichever order they were registered -- a check that
+        # asserts the wrong number while passing is worse than the drift it was meant to catch. One
+        # check asking two pages cannot make that mistake.
+        plan = json.loads((ROOT / "design" / "PLAN.json").read_text(encoding="utf-8"))
+        in_summary = [int(n) for n in re.findall(r"引擎自测 (\d+) 项", plan["status"]["summary"])]
+        truthy(in_summary, "the plan's summary no longer says how many checks the engine runs")
+        same(in_summary, [engine] * len(in_summary),
+             "what the plan's status summary claims the engine runs")
+        in_titles = [int(n)
+                     for goal in plan["goals"]
+                     for n in re.findall(r"引擎自测：(\d+) 项", goal.get("title", ""))]
+        truthy(in_titles, "no goal title in the plan says how many checks the engine runs")
+        same(in_titles, [engine] * len(in_titles),
+             "what the plan's goal titles claim the engine runs")
+
         # A command on the page is an instruction, and one that does not parse is worse than a
         # missing file: the reader runs it, gets a usage error and concludes the tool is broken.
         # Two shapes are named -- `python -m onlysign.<module>` for the parts that are their own
