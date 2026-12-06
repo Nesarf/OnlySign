@@ -54,3 +54,9 @@ smyt/.git/
 # path, and a path is about one machine rather than about the tool.
 smyt/README.local.md
 smyt/SIGNING-DIR.local.txt
+
+# The project index mim writes beside this file. It is a reading of one machine at one moment: it
+# carries absolute paths, the tool locations found on that machine, and the outbound references this
+# tree reaches for. Committing it would write one disk layout into the repository and make every
+# clone look like it had that layout. OPB.md is the part that can be reviewed and pushed.
+PROJECT INDEX-L1-*.json

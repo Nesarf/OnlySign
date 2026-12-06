@@ -5,7 +5,8 @@
     "units",
     "status",
     "plan",
-    "environment"
+    "environment",
+    "conventions"
   ],
   "structure": {
     "layout": "onlysign/ 是引擎与窗口，c/ 是无依赖的 C 内核与它的入口桩，tools/ 是构建与检查，tests/ 是两种实现共答的一份行为基准，mark/ 是随可执行文件走的美术，docs/ 是只给页面看的大图，installer/ 是 WiX 源。dist/ 与 build/ 是产物，不进版本控制。",
@@ -480,6 +481,56 @@
       ]
     }
   ],
+  "conventions": {
+    "entries": [
+      {
+        "id": "two-doors",
+        "title": "Two doors, and each one answers questions about itself",
+        "where": [
+          "OnlySign.py",
+          "onlysign/cli.py",
+          "onlysign/gui.py"
+        ],
+        "note": "With no verb the window opens; with a verb the command line runs. The entry point asks cli.command_names() rather than holding its own list, because a hand-kept list fell one behind the first time a verb was added. --help belongs to the command line and is answered there, with an epilog pointing at `onlysign-gui --help` for the window's own switches: a boundary between two doors has to be written on both doors, not only in the code."
+      },
+      {
+        "id": "named-for-the-question",
+        "title": "A verb is named after the question it answers, not the tool that answers it",
+        "where": [
+          "onlysign/engine/backend.py"
+        ],
+        "note": "sign, own-signature, trust-verdict. signtool merges the last two -- it asks the trust store when it verifies -- so a name taken from the tool would have made the confusion permanent. A backend declares what it can do and the reason for each cell it cannot; 'this machine cannot sign' is a value that a plan can print, not an exception raised after the file was already signed."
+      },
+      {
+        "id": "engine-decides-window-draws",
+        "title": "The engine decides; the window draws what it was told",
+        "where": [
+          "onlysign/gui.py",
+          "onlysign/engine/workflow.py"
+        ],
+        "note": "No judgement lives in gui.py. It calls the same preview and execute functions the command line calls, so anything reachable from the window is reachable from a terminal, and the checks that cover one cover both. The window's own switches --check, --tabs, --geometry exist because Tk's content area is an unnamed child that nothing outside can read: a built executable has to be able to answer for itself."
+      },
+      {
+        "id": "one-vector-file-two-implementations",
+        "title": "The two implementations share a behaviour file, never code",
+        "where": [
+          "tests/vectors.json",
+          "tests/run-vectors.py",
+          "c/kernel/kernel.h"
+        ],
+        "note": "32 cases, each carrying `expect_from` to say whether the expectation came from a specification, a generator, or the engine itself -- because agreement between two implementations proves nothing about a mistake both of them share. The kernel's whole interface is a verb, an input, and one line on stdout; it does not parse JSON, because a JSON parser is larger than the arithmetic this layer exists for."
+      },
+      {
+        "id": "the-page-is-checked",
+        "title": "Every number on the page is guarded by a check that reads the page",
+        "where": [
+          "README.md",
+          "onlysign/selftest.py"
+        ],
+        "note": "The self-test counts its own checks and compares them with every shape the number takes on the page -- the plural, the prose, and the `NN check(s) passed` line the run itself prints. It caught 63-against-64 the moment two checks were added. The same check asks that every `python -m onlysign <verb>` on the page parses, so a command that was renamed cannot stay valid in the documentation."
+      }
+    ]
+  },
   "languagePlan": {
     "core": {
       "language": "py",
