@@ -1185,6 +1185,63 @@ def main() -> int:
         truthy("TEST-PRIMARY" in report["text"], "the mark does not name the configured primary")
         truthy("TEST-SECONDARY" in report["text"], "the secondary mark is missing")
 
+    def a_pc98_medium_has_the_geometry_pc98_has():
+        # A PC-98 floppy is not an IBM floppy with a different label: 1024-byte sectors, eight to a
+        # track, two heads, seventy-seven tracks -- 1232 sectors, 1,261,568 bytes. Nothing on this
+        # machine writes one (`mformat -f 1200` produces the ISO variant, 512-byte sectors and 15 to a
+        # track), so `tests/pc98.py` writes the bytes and this reads them back. The image is not
+        # committed: a megabyte of zeros is a build product, and what is checked here is the code.
+        import struct
+
+        from tests import pc98                                     # noqa: PLC0415 - a sample
+
+        image = pc98.build()
+        same(len(image), pc98.TOTAL_SECTORS * pc98.SECTOR, "the size of a PC-98 1.2 MB image")
+        same(struct.unpack_from("<H", image, 11)[0], pc98.SECTOR, "bytes per sector in the BPB")
+        same(struct.unpack_from("<H", image, 24)[0], pc98.SECTORS_PER_TRACK,
+             "sectors per track in the BPB")
+        same(struct.unpack_from("<H", image, 26)[0], pc98.HEADS, "head count in the BPB")
+        same(image[21], pc98.MEDIA_DESCRIPTOR, "the media descriptor")
+
+        # The FAT has to be big enough for every cluster it claims to describe, and the BPB has to
+        # agree with that same layout. A FAT sized from one geometry and a data area placed by
+        # another is the failure that looks like a working image until something reads the root
+        # directory as cluster data.
+        clusters = pc98.TOTAL_SECTORS - pc98.DATA_START
+        fat_bytes = pc98.FAT_SECTORS * pc98.SECTOR
+        truthy(fat_bytes * 2 // 3 >= clusters + 2,
+               f"a {pc98.FAT_SECTORS}-sector FAT cannot describe {clusters} cluster(s)")
+        reserved = struct.unpack_from("<H", image, 14)[0]
+        fat_count = image[16]
+        fat_each = struct.unpack_from("<H", image, 22)[0]
+        same(reserved + fat_count * fat_each + pc98.ROOT_SECTORS, pc98.DATA_START,
+             "where the data starts, against where the BPB puts it")
+
+        # This image is a filesystem and says so, but it does not pretend to be bootable: the 0x55AA
+        # signature is deliberately absent. The distinction matters here because the boot mark this
+        # toolchain writes DOES carry that signature, and a medium that carries one without a loader
+        # behind it is a medium that looks like something it is not.
+        same(image[510:512], b"\x00\x00",
+             "the 0x55AA signature, which would claim this sector is bootable")
+        same(image[0:3], b"\xeb\x3c\x90", "the jump at the start of the boot record")
+        truthy(image[43:54].startswith(b"PC98 MEDIA"), "the volume label")
+        same(image[54:62], pc98.FILESYSTEM_TYPE, "the filesystem type field")
+
+        # mtools is asked for an independent opinion when it is here -- it wrote none of these bytes.
+        # Its absence is not a reason to report this check untested: the assertions above ARE the
+        # check, and they have already run. Reporting untested would drop a working repository below
+        # the number its own page advertises, which is the mismatch this file exists to refuse.
+        mdir = shutil.which("mdir")
+        if mdir:
+            written = scratch / "pc98-sample.img"
+            written.write_bytes(image)
+            shown = subprocess.run([mdir, "-i", str(written), "::"], capture_output=True,
+                                   text=True, encoding="utf-8", errors="replace", timeout=60)
+            same(shown.returncode, 0,
+                 f"what mtools made of the image ({shown.stderr.strip()!r})")
+            truthy("ONLYSIGN" in shown.stdout,
+                   f"the directory entry mtools read back: {shown.stdout.strip()!r}")
+
     def every_verb_the_command_line_offers_is_reachable():
         # The entry point that gets packaged decides between the window and the command line, and it
         # held its own literal set of verbs. That literal was wrong in BOTH directions: it was missing
@@ -1347,6 +1404,7 @@ def main() -> int:
           an_iso_carries_the_mark_in_its_application_use_field)
     check("a format that can be signed is refused", a_format_that_can_be_signed_is_refused)
     check("the mark command writes a boot sector", the_mark_command_writes_a_boot_sector)
+    check("a PC-98 medium has the geometry PC-98 has", a_pc98_medium_has_the_geometry_pc98_has)
     check("no identity means no mark", no_identity_means_no_mark)
     check("which carrier applies is decided in one place",
           one_decision_about_which_carrier_applies)
