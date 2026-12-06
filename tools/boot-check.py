@@ -33,7 +33,11 @@ from onlysign.engine import bootmark  # noqa: E402
 
 TEST_MARK = "ONLYSIGN-MARK v1 | (c) TEST-PRIMARY [TEST-SECONDARY] | kind:boot-sector"
 
+# Where a qemu-system-i386 has been found on machines this tool has run on. A path that is not there
+# is skipped, so a list longer than any one machine needs costs nothing -- but a list naming only the
+# machine it was written on makes the next person pass --qemu by hand for a qemu that is installed.
 QEMU_CANDIDATES = (
+    r"D:\DaShaoHuo\apps\qemu-11.1.0\qemu-system-i386.exe",
     r"E:\DaShaoHuo\apps\qemu\qemu-system-i386.exe",
     r"C:\Program Files\qemu\qemu-system-i386.exe",
 )
